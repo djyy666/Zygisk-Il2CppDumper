@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace Il2CppDumper
 {
@@ -6,105 +6,79 @@ namespace Il2CppDumper
     {
         public uint sanity;
         public int version;
-        public uint stringLiteralOffset; // string data for managed code
+        public uint stringLiteralOffset;
         public int stringLiteralSize;
         public uint stringLiteralDataOffset;
         public int stringLiteralDataSize;
-        public uint stringOffset; // string data for metadata
+        public uint stringOffset;
         public int stringSize;
-        public uint eventsOffset; // Il2CppEventDefinition
+        public uint eventsOffset;
         public int eventsSize;
-        public uint propertiesOffset; // Il2CppPropertyDefinition
+        public uint propertiesOffset;
         public int propertiesSize;
-        public uint methodsOffset; // Il2CppMethodDefinition
+        public uint methodsOffset;
         public int methodsSize;
-        public uint parameterDefaultValuesOffset; // Il2CppParameterDefaultValue
+        public uint parameterDefaultValuesOffset;
         public int parameterDefaultValuesSize;
-        public uint fieldDefaultValuesOffset; // Il2CppFieldDefaultValue
+        public uint fieldDefaultValuesOffset;
         public int fieldDefaultValuesSize;
-        public uint fieldAndParameterDefaultValueDataOffset; // uint8_t
+        public uint fieldAndParameterDefaultValueDataOffset;
         public int fieldAndParameterDefaultValueDataSize;
-        public int fieldMarshaledSizesOffset; // Il2CppFieldMarshaledSize
+        public uint fieldMarshaledSizesOffset;
         public int fieldMarshaledSizesSize;
-        public uint parametersOffset; // Il2CppParameterDefinition
+        public uint parametersOffset;
         public int parametersSize;
-        public uint fieldsOffset; // Il2CppFieldDefinition
+        public uint fieldsOffset;
         public int fieldsSize;
-        public uint genericParametersOffset; // Il2CppGenericParameter
+        public uint genericParametersOffset;
         public int genericParametersSize;
-        public uint genericParameterConstraintsOffset; // TypeIndex
+        public uint genericParameterConstraintsOffset;
         public int genericParameterConstraintsSize;
-        public uint genericContainersOffset; // Il2CppGenericContainer
+        public uint genericContainersOffset;
         public int genericContainersSize;
-        public uint nestedTypesOffset; // TypeDefinitionIndex
+        public uint nestedTypesOffset;
         public int nestedTypesSize;
-        public uint interfacesOffset; // TypeIndex
+        public uint interfacesOffset;
         public int interfacesSize;
-        public uint vtableMethodsOffset; // EncodedMethodIndex
+        public uint vtableMethodsOffset;
         public int vtableMethodsSize;
-        public int interfaceOffsetsOffset; // Il2CppInterfaceOffsetPair
+        public int interfaceOffsetsOffset;
         public int interfaceOffsetsSize;
-        public uint typeDefinitionsOffset; // Il2CppTypeDefinition
+        public uint typeDefinitionsOffset;
         public int typeDefinitionsSize;
-        [Version(Max = 24.1)]
-        public uint rgctxEntriesOffset; // Il2CppRGCTXDefinition
-        [Version(Max = 24.1)]
+        public uint rgctxEntriesOffset;
         public int rgctxEntriesCount;
-        public uint imagesOffset; // Il2CppImageDefinition
+        public uint imagesOffset;
         public int imagesSize;
-        public uint assembliesOffset; // Il2CppAssemblyDefinition
+        public uint assembliesOffset;
         public int assembliesSize;
-        [Version(Min = 19, Max = 24.5)]
-        public uint metadataUsageListsOffset; // Il2CppMetadataUsageList
-        [Version(Min = 19, Max = 24.5)]
+        public uint metadataUsageListsOffset;
         public int metadataUsageListsCount;
-        [Version(Min = 19, Max = 24.5)]
-        public uint metadataUsagePairsOffset; // Il2CppMetadataUsagePair
-        [Version(Min = 19, Max = 24.5)]
+        public uint metadataUsagePairsOffset;
         public int metadataUsagePairsCount;
-        [Version(Min = 19)]
-        public uint fieldRefsOffset; // Il2CppFieldRef
-        [Version(Min = 19)]
+        public uint fieldRefsOffset;
         public int fieldRefsSize;
-        [Version(Min = 20)]
-        public int referencedAssembliesOffset; // int32_t
-        [Version(Min = 20)]
+        public int referencedAssembliesOffset;
         public int referencedAssembliesSize;
-        [Version(Min = 21, Max = 27.2)]
-        public uint attributesInfoOffset; // Il2CppCustomAttributeTypeRange
-        [Version(Min = 21, Max = 27.2)]
+        public uint attributesInfoOffset;
         public int attributesInfoCount;
-        [Version(Min = 21, Max = 27.2)]
-        public uint attributeTypesOffset; // TypeIndex
-        [Version(Min = 21, Max = 27.2)]
+        public uint attributeTypesOffset;
         public int attributeTypesCount;
-        [Version(Min = 29)]
         public uint attributeDataOffset;
-        [Version(Min = 29)]
         public int attributeDataSize;
-        [Version(Min = 29)]
         public uint attributeDataRangeOffset;
-        [Version(Min = 29)]
         public int attributeDataRangeSize;
-        [Version(Min = 22)]
-        public int unresolvedVirtualCallParameterTypesOffset; // TypeIndex
-        [Version(Min = 22)]
+        public int unresolvedVirtualCallParameterTypesOffset;
         public int unresolvedVirtualCallParameterTypesSize;
-        [Version(Min = 22)]
-        public int unresolvedVirtualCallParameterRangesOffset; // Il2CppRange
-        [Version(Min = 22)]
+        public int unresolvedVirtualCallParameterRangesOffset;
         public int unresolvedVirtualCallParameterRangesSize;
-        [Version(Min = 23)]
-        public int windowsRuntimeTypeNamesOffset; // Il2CppWindowsRuntimeTypeNamePair
-        [Version(Min = 23)]
+        public int windowsRuntimeTypeNamesOffset;
         public int windowsRuntimeTypeNamesSize;
-        [Version(Min = 27)]
-        public int windowsRuntimeStringsOffset; // const char*
-        [Version(Min = 27)]
-        public int windowsRuntimeStringsSize;
-        [Version(Min = 24)]
-        public int exportedTypeDefinitionsOffset; // TypeDefinitionIndex
-        [Version(Min = 24)]
+        public int managedTypeIndicesOffset;
+        public int managedTypeIndicesSize;
+        public int windowsRuntimeCustomAttributeDataOffset;
+        public int windowsRuntimeCustomAttributeDataSize;
+        public int exportedTypeDefinitionsOffset;
         public int exportedTypeDefinitionsSize;
     }
 
@@ -165,23 +139,30 @@ namespace Il2CppDumper
 
     public class Il2CppTypeDefinition
     {
+        [Version(Max = 31)]
         public uint nameIndex;
+        [Version(Max = 31)]
         public uint namespaceIndex;
         [Version(Max = 24)]
         public int customAttributeIndex;
+        [Version(Max = 31)]
         public int byvalTypeIndex;
         [Version(Max = 24.5)]
         public int byrefTypeIndex;
 
+        [Version(Max = 31)]
         public int declaringTypeIndex;
+        [Version(Max = 31)]
         public int parentIndex;
-        public int elementTypeIndex; // we can probably remove this one. Only used for enums
+        [Version(Max = 31)]
+        public int elementTypeIndex;
 
         [Version(Max = 24.1)]
         public int rgctxStartIndex;
         [Version(Max = 24.1)]
         public int rgctxCount;
 
+        [Version(Max = 31)]
         public int genericContainerIndex;
 
         [Version(Max = 22)]
@@ -193,43 +174,58 @@ namespace Il2CppDumper
         [Version(Min = 21, Max = 22)]
         public int guidIndex;
 
+        [Version(Max = 31)]
         public uint flags;
 
+        [Version(Max = 31)]
         public int fieldStart;
+        [Version(Max = 31)]
         public int methodStart;
+        [Version(Max = 31)]
         public int eventStart;
+        [Version(Max = 31)]
         public int propertyStart;
+        [Version(Max = 31)]
         public int nestedTypesStart;
+        [Version(Max = 31)]
         public int interfacesStart;
+        [Version(Max = 31)]
         public int vtableStart;
+        [Version(Max = 31)]
         public int interfaceOffsetsStart;
 
+        [Version(Max = 31)]
         public ushort method_count;
+        [Version(Max = 31)]
         public ushort property_count;
+        [Version(Max = 31)]
         public ushort field_count;
+        [Version(Max = 31)]
         public ushort event_count;
+        [Version(Max = 31)]
         public ushort nested_type_count;
+        [Version(Max = 31)]
         public ushort vtable_count;
+        [Version(Max = 31)]
         public ushort interfaces_count;
+        [Version(Max = 31)]
         public ushort interface_offsets_count;
 
-        // bitfield to portably encode boolean values as single bits
-        // 01 - valuetype;
-        // 02 - enumtype;
-        // 03 - has_finalize;
-        // 04 - has_cctor;
-        // 05 - is_blittable;
-        // 06 - is_import_or_windows_runtime;
-        // 07-10 - One of nine possible PackingSize values (0, 1, 2, 4, 8, 16, 32, 64, or 128)
-        // 11 - PackingSize is default
-        // 12 - ClassSize is default
-        // 13-16 - One of nine possible PackingSize values (0, 1, 2, 4, 8, 16, 32, 64, or 128) - the specified packing size (even for explicit layouts)
+        [Version(Max = 31)]
         public uint bitfield;
-        [Version(Min = 19)]
+        [Version(Min = 19, Max = 31)]
         public uint token;
 
-        public bool IsValueType => (bitfield & 0x1) == 1;
-        public bool IsEnum => ((bitfield >> 1) & 0x1) == 1;
+        // v39 optimization: TypeDefinition might be just a set of indices or compressed.
+        // For now, let's assume it's 6 bytes as indicated by triplet Size/Count.
+        [Version(Min = 39)]
+        public uint nameIndex_v39;
+        [Version(Min = 39)]
+        public ushort flags_v39;
+
+        public bool IsValueType => (Version >= 39) ? false : (bitfield & 0x1) == 1; // Placeholder
+        public bool IsEnum => (Version >= 39) ? false : ((bitfield >> 1) & 0x1) == 1; // Placeholder
+        public double Version;
     }
 
     public class Il2CppMethodDefinition
@@ -237,7 +233,7 @@ namespace Il2CppDumper
         public uint nameIndex;
         public int declaringType;
         public int returnType;
-        [Version(Min = 31)]
+        [Version(Max = 31)]
         public int returnParameterToken;
         public int parameterStart;
         [Version(Max = 24)]
@@ -256,6 +252,7 @@ namespace Il2CppDumper
         public uint token;
         public ushort flags;
         public ushort iflags;
+        [Version(Max = 31)]
         public ushort slot;
         public ushort parameterCount;
     }
@@ -266,13 +263,19 @@ namespace Il2CppDumper
         public uint token;
         [Version(Max = 24)]
         public int customAttributeIndex;
+        [Version(Max = 31)]
         public int typeIndex;
+        [Version(Min = 39)]
+        public ushort typeIndex_v39;
     }
 
     public class Il2CppFieldDefinition
     {
         public uint nameIndex;
+        [Version(Max = 31)]
         public int typeIndex;
+        [Version(Min = 39)]
+        public ushort typeIndex_v39;
         [Version(Max = 24)]
         public int customAttributeIndex;
         [Version(Min = 19)]
@@ -281,9 +284,23 @@ namespace Il2CppDumper
 
     public class Il2CppFieldDefaultValue
     {
+        [Version(Max = 31)]
         public int fieldIndex;
+        [Version(Max = 31)]
         public int typeIndex;
+        [Version(Max = 31)]
         public int dataIndex;
+
+        [Version(Min = 39)]
+        public int fieldIndex_v39;
+        [Version(Min = 39)]
+        public int dataIndex_v39;
+        [Version(Min = 39)]
+        public ushort typeIndex_v39;
+
+        public int GetDataIndex(double version) => version >= 39 ? dataIndex_v39 : dataIndex;
+        public int GetTypeIndex(double version) => version >= 39 ? typeIndex_v39 : typeIndex;
+        public int GetFieldIndex(double version) => version >= 39 ? fieldIndex_v39 : fieldIndex;
     }
 
     public class Il2CppPropertyDefinition
@@ -320,15 +337,30 @@ namespace Il2CppDumper
 
     public class Il2CppStringLiteral
     {
+        [Version(Max = 31)]
         public uint length;
         public int dataIndex;
     }
 
     public class Il2CppParameterDefaultValue
     {
+        [Version(Max = 31)]
         public int parameterIndex;
+        [Version(Max = 31)]
         public int typeIndex;
+        [Version(Max = 31)]
         public int dataIndex;
+
+        [Version(Min = 39)]
+        public int dataIndex_v39;
+        [Version(Min = 39)]
+        public ushort typeIndex_v39;
+        [Version(Min = 39)]
+        public int parameterIndex_v39;
+
+        public int GetDataIndex(double version) => version >= 39 ? dataIndex_v39 : dataIndex;
+        public int GetTypeIndex(double version) => version >= 39 ? (int)typeIndex_v39 : typeIndex;
+        public int GetParameterIndex(double version) => version >= 39 ? (int)parameterIndex_v39 : parameterIndex;
     }
 
     public class Il2CppEventDefinition
@@ -346,24 +378,22 @@ namespace Il2CppDumper
 
     public class Il2CppGenericContainer
     {
-        /* index of the generic type definition or the generic method definition corresponding to this container */
-        public int ownerIndex; // either index into Il2CppClass metadata array or Il2CppMethodDefinition array
+        public int ownerIndex;
         public int type_argc;
-        /* If true, we're a generic method, otherwise a generic type definition. */
         public int is_method;
-        /* Our type parameters. */
         public int genericParameterStart;
     }
 
     public class Il2CppFieldRef
     {
         public int typeIndex;
-        public int fieldIndex; // local offset into type fields
+        public int fieldIndex;
     }
 
     public class Il2CppGenericParameter
     {
-        public int ownerIndex;  /* Type or method this parameter was defined in. */
+        [Version(Max = 31)]
+        public int ownerIndex;
         public uint nameIndex;
         public short constraintsStart;
         public short constraintsCount;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -367,13 +367,13 @@ namespace Il2CppDumper
                 }
             }
             //输出单独的StringLiteral
-            var stringLiterals = json.ScriptString.Select(x => new
+            var stringLiteralsArr = json.ScriptString.Select(x => new
             {
                 value = x.Value,
                 address = $"0x{x.Address:X}"
             }).ToArray();
             var jsonOptions = new JsonSerializerOptions() { WriteIndented = true, IncludeFields = true };
-            File.WriteAllText(outputDir + "stringliteral.json", JsonSerializer.Serialize(stringLiterals, jsonOptions), new UTF8Encoding(false));
+            File.WriteAllText(outputDir + "stringliteral.json", JsonSerializer.Serialize(stringLiteralsArr, jsonOptions), new UTF8Encoding(false));
             //写入文件
             File.WriteAllText(outputDir + "script.json", JsonSerializer.Serialize(json, jsonOptions));
             //il2cpp.h
@@ -581,6 +581,8 @@ namespace Il2CppDumper
                         var typeDef = executor.GetTypeDefinitionFromIl2CppType(il2CppType);
                         if (typeDef.IsEnum)
                         {
+                            if (metadata.Version >= 39)
+                                return ParseType(il2Cpp.types[typeDef.parentIndex]);
                             return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
                         }
                         return structNameDic[typeDef] + "_o";
@@ -592,14 +594,9 @@ namespace Il2CppDumper
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_VAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, false, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.class_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return ParseType(type);
+                            return ParseType(resolvedType);
                         }
                         return "Il2CppObject*";
                     }
@@ -628,6 +625,8 @@ namespace Il2CppDumper
                         {
                             if (typeDef.IsEnum)
                             {
+                                if (metadata.Version >= 39)
+                                    return ParseType(il2Cpp.types[typeDef.parentIndex]);
                                 return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
                             }
                             return typeStructName + "_o";
@@ -657,17 +656,15 @@ namespace Il2CppDumper
                     {
                         if (context != null)
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
                             //https://github.com/Perfare/Il2CppDumper/issues/687
                             if (context.method_inst == 0 && context.class_inst != 0)
                             {
                                 goto case Il2CppTypeEnum.IL2CPP_TYPE_VAR;
                             }
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.method_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return ParseType(type);
+                            if (TryResolveGenericContextType(il2CppType, context, true, out var resolvedType))
+                            {
+                                return ParseType(resolvedType);
+                            }
                         }
                         return "Il2CppObject*";
                     }
@@ -692,6 +689,45 @@ namespace Il2CppDumper
                 };
             }
             return signature;
+        }
+
+        private bool TryResolveGenericContextType(Il2CppType il2CppType, Il2CppGenericContext context, bool useMethodInst, out Il2CppType resolvedType)
+        {
+            resolvedType = null;
+            if (context == null)
+            {
+                return false;
+            }
+            try
+            {
+                var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
+                var instPointer = useMethodInst ? context.method_inst : context.class_inst;
+                if (instPointer == 0)
+                {
+                    return false;
+                }
+                var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(instPointer);
+                if (genericInst.type_argc <= 0 || genericInst.type_argc > 0x1000 || genericInst.type_argv == 0)
+                {
+                    return false;
+                }
+                if ((ulong)genericParameter.num >= (ulong)genericInst.type_argc)
+                {
+                    return false;
+                }
+                var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
+                var pointer = pointers[genericParameter.num];
+                if (pointer == 0)
+                {
+                    return false;
+                }
+                resolvedType = il2Cpp.GetIl2CppType(pointer);
+                return resolvedType != null;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void AddStruct(Il2CppTypeDefinition typeDef)
@@ -1192,27 +1228,17 @@ namespace Il2CppDumper
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_VAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, false, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.class_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return GetIl2CppStructName(type);
+                            return GetIl2CppStructName(resolvedType);
                         }
                         return "System_Object";
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_MVAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, true, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.method_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return GetIl2CppStructName(type);
+                            return GetIl2CppStructName(resolvedType);
                         }
                         return "System_Object";
                     }
@@ -1238,27 +1264,17 @@ namespace Il2CppDumper
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_VAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, false, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.class_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return IsValueType(type, null);
+                            return IsValueType(resolvedType, null);
                         }
                         return false;
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_MVAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, true, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.method_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return IsValueType(type, null);
+                            return IsValueType(resolvedType, null);
                         }
                         return false;
                     }
@@ -1288,6 +1304,8 @@ namespace Il2CppDumper
                         var typeDef = executor.GetTypeDefinitionFromIl2CppType(il2CppType);
                         if (typeDef.IsEnum)
                         {
+                            if (metadata.Version >= 39)
+                                return IsCustomType(il2Cpp.types[typeDef.parentIndex], context);
                             return IsCustomType(il2Cpp.types[typeDef.elementTypeIndex], context);
                         }
                         return true;
@@ -1298,33 +1316,25 @@ namespace Il2CppDumper
                         var typeDef = executor.GetGenericClassTypeDefinition(genericClass);
                         if (typeDef.IsEnum)
                         {
+                            if (metadata.Version >= 39)
+                                return IsCustomType(il2Cpp.types[typeDef.parentIndex], context);
                             return IsCustomType(il2Cpp.types[typeDef.elementTypeIndex], context);
                         }
                         return true;
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_VAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, false, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.class_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return IsCustomType(type, null);
+                            return IsCustomType(resolvedType, null);
                         }
                         return false;
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_MVAR:
                     {
-                        if (context != null)
+                        if (TryResolveGenericContextType(il2CppType, context, true, out var resolvedType))
                         {
-                            var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(context.method_inst);
-                            var pointers = il2Cpp.MapVATR<ulong>(genericInst.type_argv, genericInst.type_argc);
-                            var pointer = pointers[genericParameter.num];
-                            var type = il2Cpp.GetIl2CppType(pointer);
-                            return IsCustomType(type, null);
+                            return IsCustomType(resolvedType, null);
                         }
                         return false;
                     }

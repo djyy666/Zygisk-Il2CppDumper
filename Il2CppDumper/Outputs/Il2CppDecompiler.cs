@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -164,11 +164,11 @@ namespace Il2CppDumper
                                     }
                                 }
                                 writer.Write($"{executor.GetTypeName(fieldType, false, false)} {metadata.GetStringFromIndex(fieldDef.nameIndex)}");
-                                if (metadata.GetFieldDefaultValueFromIndex(i, out var fieldDefaultValue) && fieldDefaultValue.dataIndex != -1)
+                                if (metadata.GetFieldDefaultValueFromIndex(i, out var fieldDefaultValue) && fieldDefaultValue.GetDataIndex(metadata.Version) != -1)
                                 {
-                                    if (executor.TryGetDefaultValue(fieldDefaultValue.typeIndex, fieldDefaultValue.dataIndex, out var value))
+                                    if (executor.TryGetDefaultValue(fieldDefaultValue.GetTypeIndex(metadata.Version), fieldDefaultValue.GetDataIndex(metadata.Version), out var value))
                                     {
-                                        writer.Write($" = ");
+                                        writer.Write(" = ");
                                         if (value is string str)
                                         {
                                             writer.Write($"\"{str.ToEscapedString()}\"");
@@ -189,7 +189,7 @@ namespace Il2CppDumper
                                     }
                                     else
                                     {
-                                        writer.Write($" /*Metadata offset 0x{value:X}*/");
+                                        writer.Write($" /*Metadata offset 0x{fieldDefaultValue.GetDataIndex(metadata.Version):X}*/");
                                     }
                                 }
                                 if (config.DumpFieldOffset && !isConst)
@@ -270,11 +270,6 @@ namespace Il2CppDumper
                                 writer.Write(GetModifiers(methodDef));
                                 var methodReturnType = il2Cpp.types[methodDef.returnType];
                                 var methodName = metadata.GetStringFromIndex(methodDef.nameIndex);
-                                if (methodDef.genericContainerIndex >= 0)
-                                {
-                                    var genericContainer = metadata.genericContainers[methodDef.genericContainerIndex];
-                                    methodName += executor.GetGenericContainerParams(genericContainer);
-                                }
                                 if (methodReturnType.byref == 1)
                                 {
                                     writer.Write("ref ");
@@ -315,9 +310,9 @@ namespace Il2CppDumper
                                         }
                                     }
                                     parameterStr += $"{parameterTypeName} {parameterName}";
-                                    if (metadata.GetParameterDefaultValueFromIndex(methodDef.parameterStart + j, out var parameterDefault) && parameterDefault.dataIndex != -1)
+                                    if (metadata.GetParameterDefaultValueFromIndex(methodDef.parameterStart + j, out var parameterDefault) && parameterDefault.GetDataIndex(metadata.Version) != -1)
                                     {
-                                        if (executor.TryGetDefaultValue(parameterDefault.typeIndex, parameterDefault.dataIndex, out var value))
+                                        if (executor.TryGetDefaultValue(parameterDefault.GetTypeIndex(metadata.Version), parameterDefault.GetDataIndex(metadata.Version), out var value))
                                         {
                                             parameterStr += " = ";
                                             if (value is string str)
@@ -335,12 +330,12 @@ namespace Il2CppDumper
                                             }
                                             else
                                             {
-                                                writer.Write("null");
+                                                parameterStr += "null";
                                             }
                                         }
                                         else
                                         {
-                                            parameterStr += $" /*Metadata offset 0x{value:X}*/";
+                                            parameterStr += $" /*Metadata offset 0x{parameterDefault.GetDataIndex(metadata.Version):X}*/";
                                         }
                                     }
                                     parameterStrs.Add(parameterStr);
@@ -425,7 +420,7 @@ namespace Il2CppDumper
                 {
                     var startRange = metadata.attributeDataRanges[attributeIndex];
                     var endRange = metadata.attributeDataRanges[attributeIndex + 1];
-                    metadata.Position = metadata.header.attributeDataOffset + startRange.startOffset;
+                    metadata.Position = (uint)(metadata.header.attributeDataOffset + startRange.startOffset);
                     var buff = metadata.ReadBytes((int)(endRange.startOffset - startRange.startOffset));
                     var reader = new CustomAttributeDataReader(executor, buff);
                     if (reader.Count == 0)

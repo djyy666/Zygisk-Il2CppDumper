@@ -188,9 +188,9 @@ namespace Il2CppDumper
                         }
 
                         //fieldDefault
-                        if (metadata.GetFieldDefaultValueFromIndex(i, out var fieldDefault) && fieldDefault.dataIndex != -1)
+                        if (metadata.GetFieldDefaultValueFromIndex(i, out var fieldDefault) && fieldDefault.GetDataIndex(metadata.Version) != -1)
                         {
-                            if (executor.TryGetDefaultValue(fieldDefault.typeIndex, fieldDefault.dataIndex, out var value))
+                            if (executor.TryGetDefaultValue(fieldDefault.GetTypeIndex(metadata.Version), fieldDefault.GetDataIndex(metadata.Version), out var value))
                             {
                                 fieldDefinition.Constant = value;
                             }
@@ -283,9 +283,9 @@ namespace Il2CppDumper
                             methodDefinition.Parameters.Add(parameterDefinition);
                             parameterDefinitionDic.Add(methodDef.parameterStart + j, parameterDefinition);
                             //ParameterDefault
-                            if (metadata.GetParameterDefaultValueFromIndex(methodDef.parameterStart + j, out var parameterDefault) && parameterDefault.dataIndex != -1)
+                            if (metadata.GetParameterDefaultValueFromIndex(methodDef.parameterStart + j, out var parameterDefault) && parameterDefault.GetDataIndex(metadata.Version) != -1)
                             {
-                                if (executor.TryGetDefaultValue(parameterDefault.typeIndex, parameterDefault.dataIndex, out var value))
+                                if (executor.TryGetDefaultValue(parameterDefault.GetTypeIndex(metadata.Version), parameterDefault.GetDataIndex(metadata.Version), out var value))
                                 {
                                     parameterDefinition.Constant = value;
                                 }
@@ -546,8 +546,20 @@ namespace Il2CppDumper
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_MVAR:
                     {
-                        var methodDefinition = (MethodDefinition)memberReference;
-                        return CreateGenericParameter(executor.GetGenericParameteFromIl2CppType(il2CppType), methodDefinition);
+                        var genericParameter = executor.GetGenericParameteFromIl2CppType(il2CppType);
+                        if (memberReference is MethodDefinition methodDefinition)
+                        {
+                            return CreateGenericParameter(genericParameter, methodDefinition);
+                        }
+                        if (memberReference is TypeDefinition typeDefinition)
+                        {
+                            return CreateGenericParameter(genericParameter, typeDefinition);
+                        }
+                        if (memberReference.DeclaringType is { } declaringType)
+                        {
+                            return CreateGenericParameter(genericParameter, declaringType);
+                        }
+                        throw new NotSupportedException($"Unsupported MVAR owner: {memberReference.GetType().FullName}");
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_PTR:
                     {

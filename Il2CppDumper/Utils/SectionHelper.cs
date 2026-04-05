@@ -360,54 +360,83 @@ namespace Il2CppDumper
 
         private ulong FindCodeRegistration2019(List<SearchSection> secs)
         {
+            var dllTargets = new HashSet<ulong>();
             foreach (var sec in secs)
             {
                 il2Cpp.Position = sec.offset;
                 var buff = il2Cpp.ReadBytes((int)(sec.offsetEnd - sec.offset));
                 foreach (var index in buff.Search(featureBytes))
                 {
-                    var dllva = (ulong)index + sec.address;
-                    foreach (var refva in FindReference(dllva))
+                    dllTargets.Add((ulong)index + sec.address);
+                }
+            }
+
+            if (dllTargets.Count == 0)
+            {
+                return 0ul;
+            }
+
+            var refLevel1 = FindReferences(dllTargets);
+            if (refLevel1.Count == 0)
+            {
+                return 0ul;
+            }
+
+            var refLevel2 = FindReferences(new HashSet<ulong>(refLevel1));
+            if (refLevel2.Count == 0)
+            {
+                return 0ul;
+            }
+
+            var refLevel3Targets = new HashSet<ulong>();
+            foreach (var refva2 in refLevel2)
+            {
+                if (il2Cpp.Version >= 27)
+                {
+                    for (int i = imageCount - 1; i >= 0; i--)
                     {
-                        foreach (var refva2 in FindReference(refva))
-                        {
-                            if (il2Cpp.Version >= 27)
-                            {
-                                for (int i = imageCount - 1; i >= 0; i--)
-                                {
-                                    foreach (var refva3 in FindReference(refva2 - (ulong)i * il2Cpp.PointerSize))
-                                    {
-                                        il2Cpp.Position = il2Cpp.MapVATR(refva3 - il2Cpp.PointerSize);
-                                        if (il2Cpp.ReadIntPtr() == imageCount)
-                                        {
-                                            if (il2Cpp.Version >= 29)
-                                            {
-                                                return refva3 - il2Cpp.PointerSize * 14;
-                                            }
-                                            return refva3 - il2Cpp.PointerSize * 13;
-                                        }
-                                    }
-                                }
-                            }
-                            else
-                            {
-                                for (int i = 0; i < imageCount; i++)
-                                {
-                                    foreach (var refva3 in FindReference(refva2 - (ulong)i * il2Cpp.PointerSize))
-                                    {
-                                        return refva3 - il2Cpp.PointerSize * 13;
-                                    }
-                                }
-                            }
-                        }
+                        refLevel3Targets.Add(refva2 - (ulong)i * il2Cpp.PointerSize);
+                    }
+                }
+                else
+                {
+                    for (int i = 0; i < imageCount; i++)
+                    {
+                        refLevel3Targets.Add(refva2 - (ulong)i * il2Cpp.PointerSize);
                     }
                 }
             }
+
+            foreach (var refva3 in FindReferences(refLevel3Targets))
+            {
+                if (il2Cpp.Version >= 27)
+                {
+                    il2Cpp.Position = il2Cpp.MapVATR(refva3 - il2Cpp.PointerSize);
+                    if (il2Cpp.ReadIntPtr() == imageCount)
+                    {
+                        if (il2Cpp.Version >= 29)
+                        {
+                            return refva3 - il2Cpp.PointerSize * 14;
+                        }
+                        return refva3 - il2Cpp.PointerSize * 13;
+                    }
+                }
+                else
+                {
+                    return refva3 - il2Cpp.PointerSize * 13;
+                }
+            }
+
             return 0ul;
         }
 
-        private IEnumerable<ulong> FindReference(ulong addr)
+        private List<ulong> FindReferences(HashSet<ulong> targets)
         {
+            var references = new List<ulong>();
+            if (targets.Count == 0)
+            {
+                return references;
+            }
             foreach (var dataSec in data)
             {
                 var position = dataSec.offset;
@@ -415,13 +444,14 @@ namespace Il2CppDumper
                 while (position < end)
                 {
                     il2Cpp.Position = position;
-                    if (il2Cpp.ReadUIntPtr() == addr)
+                    if (targets.Contains(il2Cpp.ReadUIntPtr()))
                     {
-                        yield return position - dataSec.offset + dataSec.address;
+                        references.Add(position - dataSec.offset + dataSec.address);
                     }
                     position += il2Cpp.PointerSize;
                 }
             }
+            return references;
         }
     }
 }

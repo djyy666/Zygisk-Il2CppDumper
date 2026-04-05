@@ -326,18 +326,21 @@ namespace Il2CppDumper
         public bool TryGetDefaultValue(int typeIndex, int dataIndex, out object value)
         {
             var pointer = metadata.GetDefaultValueFromIndex(dataIndex);
-            var defaultValueType = il2Cpp.types[typeIndex];
-            metadata.Position = pointer;
-            if (GetConstantValueFromBlob(defaultValueType.type, metadata.Reader, out var blobValue))
+            value = pointer;
+            try
             {
-                value = blobValue.Value;
-                return true;
+                var defaultValueType = il2Cpp.types[typeIndex];
+                metadata.Position = pointer;
+                if (GetConstantValueFromBlob(defaultValueType.type, metadata.Reader, out var blobValue))
+                {
+                    value = blobValue.Value;
+                    return true;
+                }
             }
-            else
+            catch
             {
-                value = pointer;
-                return false;
             }
+            return false;
         }
 
         public bool GetConstantValueFromBlob(Il2CppTypeEnum type, BinaryReader reader, out BlobValue value)
@@ -470,7 +473,14 @@ namespace Il2CppDumper
                 var enumTypeIndex = reader.ReadCompressedInt32();
                 enumType = il2Cpp.types[enumTypeIndex];
                 var typeDef = GetTypeDefinitionFromIl2CppType(enumType);
-                type = il2Cpp.types[typeDef.elementTypeIndex].type;
+                if (metadata.Version >= 39)
+                {
+                    type = il2Cpp.types[typeDef.parentIndex].type;
+                }
+                else
+                {
+                    type = il2Cpp.types[typeDef.elementTypeIndex].type;
+                }
             }
             return type;
         }

@@ -31,6 +31,7 @@ namespace Il2CppDumper
         public Dictionary<string, ulong[]> codeGenModuleMethodPointers;
         public Dictionary<string, Dictionary<uint, Il2CppRGCTXDefinition[]>> rgctxsDictionary;
         public bool IsDumped;
+        protected bool usingFallbackCodeRegistration;
 
         public abstract ulong MapVATR(ulong addr);
         public abstract ulong MapRTVA(ulong addr);
@@ -39,6 +40,11 @@ namespace Il2CppDumper
         public abstract bool SymbolSearch();
         public abstract SectionHelper GetSectionHelper(int methodCount, int typeDefinitionsCount, int imageCount);
         public abstract bool CheckDump();
+        protected virtual bool TryCreateFallbackCodeRegistration(out Il2CppCodeRegistration codeRegistration)
+        {
+            codeRegistration = null;
+            return false;
+        }
 
         protected Il2Cpp(Stream stream) : base(stream) { }
 
@@ -109,7 +115,7 @@ namespace Il2CppDumper
             }
             Console.WriteLine("CodeRegistration : {0:x}", codeRegistration);
             Console.WriteLine("MetadataRegistration : {0:x}", metadataRegistration);
-            if (codeRegistration != 0 && metadataRegistration != 0)
+            if (metadataRegistration != 0)
             {
                 Init(codeRegistration, metadataRegistration);
                 return true;
@@ -119,7 +125,22 @@ namespace Il2CppDumper
 
         public virtual void Init(ulong codeRegistration, ulong metadataRegistration)
         {
-            pCodeRegistration = MapVATR<Il2CppCodeRegistration>(codeRegistration);
+            Console.WriteLine("Init: start");
+            usingFallbackCodeRegistration = false;
+            if (codeRegistration != 0)
+            {
+                Console.WriteLine("Init: reading CodeRegistration");
+                pCodeRegistration = MapVATR<Il2CppCodeRegistration>(codeRegistration);
+            }
+            else if (!TryCreateFallbackCodeRegistration(out pCodeRegistration))
+            {
+                throw new InvalidOperationException("Unable to recover CodeRegistration.");
+            }
+            else
+            {
+                usingFallbackCodeRegistration = true;
+                Console.WriteLine("Init: recovered fallback CodeRegistration");
+            }
             var limit = this is WebAssemblyMemory ? 0x35000u : 0x50000u; //TODO
             if (Version == 27 && pCodeRegistration.invokerPointersCount > limit)
             {
@@ -157,12 +178,19 @@ namespace Il2CppDumper
                 Console.WriteLine($"Change il2cpp version to: {Version}");
                 pCodeRegistration = MapVATR<Il2CppCodeRegistration>(codeRegistration);
             }
+            Console.WriteLine("Init: reading MetadataRegistration");
             pMetadataRegistration = MapVATR<Il2CppMetadataRegistration>(metadataRegistration);
-            genericMethodPointers = MapVATR<ulong>(pCodeRegistration.genericMethodPointers, pCodeRegistration.genericMethodPointersCount);
-            invokerPointers = MapVATR<ulong>(pCodeRegistration.invokerPointers, pCodeRegistration.invokerPointersCount);
+            genericMethodPointers = pCodeRegistration.genericMethodPointers != 0 && pCodeRegistration.genericMethodPointersCount != 0
+                ? MapVATR<ulong>(pCodeRegistration.genericMethodPointers, pCodeRegistration.genericMethodPointersCount)
+                : Array.Empty<ulong>();
+            invokerPointers = pCodeRegistration.invokerPointers != 0 && pCodeRegistration.invokerPointersCount != 0
+                ? MapVATR<ulong>(pCodeRegistration.invokerPointers, pCodeRegistration.invokerPointersCount)
+                : Array.Empty<ulong>();
             if (Version < 27)
             {
-                customAttributeGenerators = MapVATR<ulong>(pCodeRegistration.customAttributeGenerators, pCodeRegistration.customAttributeCount);
+                customAttributeGenerators = pCodeRegistration.customAttributeGenerators != 0 && pCodeRegistration.customAttributeCount != 0
+                    ? MapVATR<ulong>(pCodeRegistration.customAttributeGenerators, pCodeRegistration.customAttributeCount)
+                    : Array.Empty<ulong>();
             }
             if (Version > 16 && Version < 27)
             {
@@ -177,6 +205,7 @@ namespace Il2CppDumper
             }
             genericInstPointers = MapVATR<ulong>(pMetadataRegistration.genericInsts, pMetadataRegistration.genericInstsCount);
             genericInsts = Array.ConvertAll(genericInstPointers, MapVATR<Il2CppGenericInst>);
+            Console.WriteLine("Init: read generic insts");
             fieldOffsetsArePointers = Version > 21;
             if (Version == 21)
             {
@@ -197,11 +226,13 @@ namespace Il2CppDumper
             {
                 types[i] = MapVATR<Il2CppType>(pTypes[i]);
                 types[i].Init(Version);
-                typeDic.Add(pTypes[i], types[i]);
+                typeDic.TryAdd(pTypes[i], types[i]);
             }
+            Console.WriteLine("Init: read types");
             if (Version >= 24.2)
             {
                 var pCodeGenModules = MapVATR<ulong>(pCodeRegistration.codeGenModules, pCodeRegistration.codeGenModulesCount);
+                Console.WriteLine($"Init: reading code gen modules ({pCodeGenModules.Length})");
                 codeGenModules = new Dictionary<string, Il2CppCodeGenModule>(pCodeGenModules.Length, StringComparer.Ordinal);
                 codeGenModuleMethodPointers = new Dictionary<string, ulong[]>(pCodeGenModules.Length, StringComparer.Ordinal);
                 rgctxsDictionary = new Dictionary<string, Dictionary<uint, Il2CppRGCTXDefinition[]>>(pCodeGenModules.Length, StringComparer.Ordinal);
@@ -209,6 +240,10 @@ namespace Il2CppDumper
                 {
                     var codeGenModule = MapVATR<Il2CppCodeGenModule>(pCodeGenModule);
                     var moduleName = ReadStringToNull(MapVATR(codeGenModule.moduleName));
+                    if (codeGenModules.ContainsKey(moduleName))
+                    {
+                        continue;
+                    }
                     codeGenModules.Add(moduleName, codeGenModule);
                     ulong[] methodPointers;
                     try
@@ -235,6 +270,7 @@ namespace Il2CppDumper
                         }
                     }
                 }
+                Console.WriteLine("Init: read code gen modules");
             }
             else
             {
@@ -242,6 +278,7 @@ namespace Il2CppDumper
             }
             genericMethodTable = MapVATR<Il2CppGenericMethodFunctionsDefinitions>(pMetadataRegistration.genericMethodTable, pMetadataRegistration.genericMethodTableCount);
             methodSpecs = MapVATR<Il2CppMethodSpec>(pMetadataRegistration.methodSpecs, pMetadataRegistration.methodSpecsCount);
+            Console.WriteLine("Init: read metadata tables");
             foreach (var table in genericMethodTable)
             {
                 var methodSpec = methodSpecs[table.genericMethodIndex];
@@ -252,7 +289,17 @@ namespace Il2CppDumper
                     methodDefinitionMethodSpecs.Add(methodDefinitionIndex, list);
                 }
                 list.Add(methodSpec);
-                methodSpecGenericMethodPointers.Add(methodSpec, genericMethodPointers[table.indices.methodIndex]);
+                ulong genericMethodPointer = 0;
+                var methodIndex = table.indices.methodIndex;
+                if ((uint)methodIndex < (uint)genericMethodPointers.Length)
+                {
+                    genericMethodPointer = genericMethodPointers[methodIndex];
+                }
+                methodSpecGenericMethodPointers[methodSpec] = genericMethodPointer;
+            }
+            if (usingFallbackCodeRegistration && genericMethodPointers.Length == 0)
+            {
+                Console.WriteLine("Init: generic method pointers unavailable in fallback CodeRegistration; generic method RVAs will be omitted");
             }
         }
 

@@ -102,6 +102,9 @@ namespace Il2CppDumper
                 "Byte" => ReadByte(),
                 "Int64" => ReadIntPtr(),
                 "UInt64" => ReadUIntPtr(),
+                "Single" => ReadSingle(),
+                "Double" => ReadDouble(),
+                "Boolean" => ReadByte() != 0,
                 _ => throw new NotSupportedException()
             };
         }

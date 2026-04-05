@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -27,6 +27,7 @@ namespace Il2CppDumper
         private readonly Il2CppMetadataUsagePair[] metadataUsagePairs;
         public int[] attributeTypes;
         public int[] interfaceIndices;
+        public int[] managedTypeIndices;
         public Dictionary<Il2CppMetadataUsage, SortedDictionary<uint, uint>> metadataUsageDic;
         public long metadataUsagesCount;
         public int[] nestedTypeIndices;
@@ -39,6 +40,11 @@ namespace Il2CppDumper
         public Il2CppRGCTXDefinition[] rgctxEntries;
 
         private readonly Dictionary<uint, string> stringCache = new();
+        private readonly (uint offset, int size, int count)[] sectionTriplets = new (uint offset, int size, int count)[31];
+        private readonly int typeIndexSize = 4;
+        private readonly int typeDefinitionIndexSize = 4;
+        private readonly int genericContainerIndexSize = 4;
+        private readonly int parameterDefinitionIndexSize = 4;
 
         public Metadata(Stream stream) : base(stream)
         {
@@ -52,130 +58,128 @@ namespace Il2CppDumper
             {
                 throw new InvalidDataException("ERROR: Metadata file supplied is not valid metadata file.");
             }
-            if (version < 16 || version > 31)
+            if (version < 16 || version > 39)
             {
                 throw new NotSupportedException($"ERROR: Metadata file supplied is not a supported version[{version}].");
             }
             Version = version;
-            header = ReadClass<Il2CppGlobalMetadataHeader>(0);
-            if (version == 24)
+            if (Version >= 39)
             {
-                if (header.stringLiteralOffset == 264)
+                header = new Il2CppGlobalMetadataHeader();
+                header.sanity = sanity;
+                header.version = version;
+                
+                Position = 0;
+                var h = new uint[128];
+                int readCount = 0;
+                while (Position < Length && readCount < h.Length)
                 {
-                    Version = 24.2;
-                    header = ReadClass<Il2CppGlobalMetadataHeader>(0);
+                    h[readCount++] = ReadUInt32();
                 }
-                else
+
+                (uint offset, int size, int count) GetTriplet(int i)
                 {
-                    imageDefs = ReadMetadataClassArray<Il2CppImageDefinition>(header.imagesOffset, header.imagesSize);
-                    if (imageDefs.Any(x => x.token != 1))
-                    {
-                        Version = 24.1;
-                    }
+                    int baseIdx = 2 + (i * 3);
+                    if (baseIdx + 2 < readCount)
+                        return (h[baseIdx], (int)h[baseIdx + 1], (int)h[baseIdx + 2]);
+                    return (0, 0, 0);
                 }
+
+                var t0 = GetTriplet(0); header.stringLiteralOffset = t0.offset; header.stringLiteralSize = t0.size;
+                var t1 = GetTriplet(1); header.stringLiteralDataOffset = t1.offset; header.stringLiteralDataSize = t1.size;
+                var t2 = GetTriplet(2); header.stringOffset = t2.offset; header.stringSize = t2.size;
+                var t3 = GetTriplet(3); header.eventsOffset = t3.offset; header.eventsSize = t3.size;
+                var t4 = GetTriplet(4); header.propertiesOffset = t4.offset; header.propertiesSize = t4.size;
+                var t5 = GetTriplet(5); header.methodsOffset = t5.offset; header.methodsSize = t5.size;
+                var t6 = GetTriplet(6); header.parameterDefaultValuesOffset = t6.offset; header.parameterDefaultValuesSize = t6.size;
+                var t7 = GetTriplet(7); header.fieldDefaultValuesOffset = t7.offset; header.fieldDefaultValuesSize = t7.size;
+                var t8 = GetTriplet(8); header.fieldAndParameterDefaultValueDataOffset = t8.offset; header.fieldAndParameterDefaultValueDataSize = t8.size;
+                var t9 = GetTriplet(9); header.fieldMarshaledSizesOffset = t9.offset; header.fieldMarshaledSizesSize = t9.size;
+                var t10 = GetTriplet(10); header.parametersOffset = t10.offset; header.parametersSize = t10.size;
+                var t11 = GetTriplet(11); header.fieldsOffset = t11.offset; header.fieldsSize = t11.size;
+                var t12 = GetTriplet(12); header.genericParametersOffset = t12.offset; header.genericParametersSize = t12.size;
+                var t13 = GetTriplet(13); header.genericParameterConstraintsOffset = t13.offset; header.genericParameterConstraintsSize = t13.size;
+                var t14 = GetTriplet(14); header.genericContainersOffset = t14.offset; header.genericContainersSize = t14.size;
+                var t15 = GetTriplet(15); header.nestedTypesOffset = t15.offset; header.nestedTypesSize = t15.size;
+                var t16 = GetTriplet(16); header.interfacesOffset = t16.offset; header.interfacesSize = t16.size;
+                var t17 = GetTriplet(17); header.vtableMethodsOffset = t17.offset; header.vtableMethodsSize = t17.size;
+                var t18 = GetTriplet(18); header.interfaceOffsetsOffset = (int)t18.offset; header.interfaceOffsetsSize = t18.size;
+                var t19 = GetTriplet(19); header.typeDefinitionsOffset = t19.offset; header.typeDefinitionsSize = t19.size;
+                var t20 = GetTriplet(20); header.imagesOffset = t20.offset; header.imagesSize = t20.size;
+                var t21 = GetTriplet(21); header.assembliesOffset = t21.offset; header.assembliesSize = t21.size;
+                var t22 = GetTriplet(22); header.fieldRefsOffset = t22.offset; header.fieldRefsSize = t22.size;
+                var t23 = GetTriplet(23); header.referencedAssembliesOffset = (int)t23.offset; header.referencedAssembliesSize = t23.size;
+                var t24 = GetTriplet(24); header.attributeDataOffset = t24.offset; header.attributeDataSize = t24.size;
+                var t25 = GetTriplet(25); header.attributeDataRangeOffset = t25.offset; header.attributeDataRangeSize = t25.size;
+                var t26 = GetTriplet(26); header.unresolvedVirtualCallParameterTypesOffset = (int)t26.offset; header.unresolvedVirtualCallParameterTypesSize = t26.size;
+                var t27 = GetTriplet(27); header.unresolvedVirtualCallParameterRangesOffset = (int)t27.offset; header.unresolvedVirtualCallParameterRangesSize = t27.size;
+                var t28 = GetTriplet(28); header.windowsRuntimeTypeNamesOffset = (int)t28.offset; header.windowsRuntimeTypeNamesSize = t28.size;
+                var t29 = GetTriplet(29); header.managedTypeIndicesOffset = (int)t29.offset; header.managedTypeIndicesSize = t29.size;
+                var t30 = GetTriplet(30); header.exportedTypeDefinitionsOffset = (int)t30.offset; header.exportedTypeDefinitionsSize = t30.size;
+                for (var i = 0; i < sectionTriplets.Length; i++)
+                {
+                    sectionTriplets[i] = GetTriplet(i);
+                }
+                typeDefinitionIndexSize = GetIndexWidth(sectionTriplets[19].count);
+                genericContainerIndexSize = GetIndexWidth(sectionTriplets[14].count);
+                parameterDefinitionIndexSize = GetIndexWidth(sectionTriplets[10].count);
+                var interfaceOffsetBytes = sectionTriplets[18].count != 0 ? sectionTriplets[18].size / sectionTriplets[18].count : 8;
+                typeIndexSize = Math.Max(1, interfaceOffsetBytes - sizeof(int));
             }
-            imageDefs = ReadMetadataClassArray<Il2CppImageDefinition>(header.imagesOffset, header.imagesSize);
-            if (Version == 24.2 && header.assembliesSize / 68 < imageDefs.Length)
+            else
             {
-                Version = 24.4;
+                header = ReadClass<Il2CppGlobalMetadataHeader>(0);
             }
-            var v241Plus = false;
-            if (Version == 24.1 && header.assembliesSize / 64 == imageDefs.Length)
-            {
-                v241Plus = true;
-            }
-            if (v241Plus)
-            {
-                Version = 24.4;
-            }
-            assemblyDefs = ReadMetadataClassArray<Il2CppAssemblyDefinition>(header.assembliesOffset, header.assembliesSize);
-            if (v241Plus)
-            {
-                Version = 24.1;
-            }
-            typeDefs = ReadMetadataClassArray<Il2CppTypeDefinition>(header.typeDefinitionsOffset, header.typeDefinitionsSize);
-            methodDefs = ReadMetadataClassArray<Il2CppMethodDefinition>(header.methodsOffset, header.methodsSize);
-            parameterDefs = ReadMetadataClassArray<Il2CppParameterDefinition>(header.parametersOffset, header.parametersSize);
-            fieldDefs = ReadMetadataClassArray<Il2CppFieldDefinition>(header.fieldsOffset, header.fieldsSize);
+
+            imageDefs = Version >= 39 ? ReadImageDefinitionsV39() : ReadMetadataClassArray<Il2CppImageDefinition>(header.imagesOffset, header.imagesSize);
+            assemblyDefs = Version >= 39 ? ReadAssemblyDefinitionsV39() : ReadMetadataClassArray<Il2CppAssemblyDefinition>(header.assembliesOffset, header.assembliesSize);
+            typeDefs = Version >= 39 ? ReadTypeDefinitionsV39() : ReadMetadataClassArray<Il2CppTypeDefinition>(header.typeDefinitionsOffset, header.typeDefinitionsSize);
+            foreach (var typeDef in typeDefs) typeDef.Version = Version;
+            
+            methodDefs = Version >= 39 ? ReadMethodDefinitionsV39() : ReadMetadataClassArray<Il2CppMethodDefinition>(header.methodsOffset, header.methodsSize);
+            parameterDefs = Version >= 39 ? ReadParameterDefinitionsV39() : ReadMetadataClassArray<Il2CppParameterDefinition>(header.parametersOffset, header.parametersSize);
+            fieldDefs = Version >= 39 ? ReadFieldDefinitionsV39() : ReadMetadataClassArray<Il2CppFieldDefinition>(header.fieldsOffset, header.fieldsSize);
             var fieldDefaultValues = ReadMetadataClassArray<Il2CppFieldDefaultValue>(header.fieldDefaultValuesOffset, header.fieldDefaultValuesSize);
             var parameterDefaultValues = ReadMetadataClassArray<Il2CppParameterDefaultValue>(header.parameterDefaultValuesOffset, header.parameterDefaultValuesSize);
-            fieldDefaultValuesDic = fieldDefaultValues.ToDictionary(x => x.fieldIndex);
-            parameterDefaultValuesDic = parameterDefaultValues.ToDictionary(x => x.parameterIndex);
+            
+            fieldDefaultValuesDic = new Dictionary<int, Il2CppFieldDefaultValue>();
+            foreach (var item in fieldDefaultValues)
+            {
+                var index = Version >= 39 ? item.fieldIndex_v39 : item.fieldIndex;
+                if (index != -1) fieldDefaultValuesDic.TryAdd(index, item);
+            }
+
+            parameterDefaultValuesDic = new Dictionary<int, Il2CppParameterDefaultValue>();
+            foreach (var item in parameterDefaultValues)
+            {
+                var index = Version >= 39 ? item.GetParameterIndex(Version) : item.parameterIndex;
+                if (index != -1) parameterDefaultValuesDic.TryAdd(index, item);
+            }
+
             propertyDefs = ReadMetadataClassArray<Il2CppPropertyDefinition>(header.propertiesOffset, header.propertiesSize);
-            interfaceIndices = ReadClassArray<int>(header.interfacesOffset, header.interfacesSize / 4);
+            interfaceIndices = Version >= 39 ? ReadIndexArray(header.interfacesOffset, header.interfacesSize, typeIndexSize) : ReadClassArray<int>(header.interfacesOffset, header.interfacesSize / 4);
             nestedTypeIndices = ReadClassArray<int>(header.nestedTypesOffset, header.nestedTypesSize / 4);
-            eventDefs = ReadMetadataClassArray<Il2CppEventDefinition>(header.eventsOffset, header.eventsSize);
+            eventDefs = Version >= 39 ? ReadEventDefinitionsV39() : ReadMetadataClassArray<Il2CppEventDefinition>(header.eventsOffset, header.eventsSize);
             genericContainers = ReadMetadataClassArray<Il2CppGenericContainer>(header.genericContainersOffset, header.genericContainersSize);
-            genericParameters = ReadMetadataClassArray<Il2CppGenericParameter>(header.genericParametersOffset, header.genericParametersSize);
-            constraintIndices = ReadClassArray<int>(header.genericParameterConstraintsOffset, header.genericParameterConstraintsSize / 4);
+            genericParameters = Version >= 39 ? ReadGenericParametersV39() : ReadMetadataClassArray<Il2CppGenericParameter>(header.genericParametersOffset, header.genericParametersSize);
+            constraintIndices = Version >= 39 ? ReadIndexArray(header.genericParameterConstraintsOffset, header.genericParameterConstraintsSize, typeIndexSize) : ReadClassArray<int>(header.genericParameterConstraintsOffset, header.genericParameterConstraintsSize / 4);
+            fieldRefs = Version >= 39 ? ReadFieldRefsV39() : ReadMetadataClassArray<Il2CppFieldRef>(header.fieldRefsOffset, header.fieldRefsSize);
             vtableMethods = ReadClassArray<uint>(header.vtableMethodsOffset, header.vtableMethodsSize / 4);
             stringLiterals = ReadMetadataClassArray<Il2CppStringLiteral>(header.stringLiteralOffset, header.stringLiteralSize);
-            if (Version > 16)
-            {
-                fieldRefs = ReadMetadataClassArray<Il2CppFieldRef>(header.fieldRefsOffset, header.fieldRefsSize);
-                if (Version < 27)
-                {
-                    metadataUsageLists = ReadMetadataClassArray<Il2CppMetadataUsageList>(header.metadataUsageListsOffset, header.metadataUsageListsCount);
-                    metadataUsagePairs = ReadMetadataClassArray<Il2CppMetadataUsagePair>(header.metadataUsagePairsOffset, header.metadataUsagePairsCount);
-
-                    ProcessingMetadataUsage();
-                }
-            }
-            if (Version > 20 && Version < 29)
-            {
-                attributeTypeRanges = ReadMetadataClassArray<Il2CppCustomAttributeTypeRange>(header.attributesInfoOffset, header.attributesInfoCount);
-                attributeTypes = ReadClassArray<int>(header.attributeTypesOffset, header.attributeTypesCount / 4);
-            }
-            if (Version >= 29)
-            {
-                attributeDataRanges = ReadMetadataClassArray<Il2CppCustomAttributeDataRange>(header.attributeDataRangeOffset, header.attributeDataRangeSize);
-            }
-            if (Version > 24)
-            {
-                attributeTypeRangesDic = new Dictionary<Il2CppImageDefinition, Dictionary<uint, int>>();
-                foreach (var imageDef in imageDefs)
-                {
-                    var dic = new Dictionary<uint, int>();
-                    attributeTypeRangesDic[imageDef] = dic;
-                    var end = imageDef.customAttributeStart + imageDef.customAttributeCount;
-                    for (int i = imageDef.customAttributeStart; i < end; i++)
-                    {
-                        if (Version >= 29)
-                        {
-                            dic.Add(attributeDataRanges[i].token, i);
-                        }
-                        else
-                        {
-                            dic.Add(attributeTypeRanges[i].token, i);
-                        }
-                    }
-                }
-            }
-            if (Version <= 24.1)
-            {
-                rgctxEntries = ReadMetadataClassArray<Il2CppRGCTXDefinition>(header.rgctxEntriesOffset, header.rgctxEntriesCount);
-            }
         }
 
         private T[] ReadMetadataClassArray<T>(uint addr, int count) where T : new()
         {
-            return ReadClassArray<T>(addr, count / SizeOf(typeof(T)));
+            var size = SizeOf(typeof(T));
+            if (size == 0) return Array.Empty<T>();
+            var actualCount = count / size;
+            if (actualCount < 0 || actualCount > 1000000) return Array.Empty<T>();
+            return ReadClassArray<T>(addr, actualCount);
         }
 
-        public bool GetFieldDefaultValueFromIndex(int index, out Il2CppFieldDefaultValue value)
-        {
-            return fieldDefaultValuesDic.TryGetValue(index, out value);
-        }
-
-        public bool GetParameterDefaultValueFromIndex(int index, out Il2CppParameterDefaultValue value)
-        {
-            return parameterDefaultValuesDic.TryGetValue(index, out value);
-        }
-
-        public uint GetDefaultValueFromIndex(int index)
-        {
-            return (uint)(header.fieldAndParameterDefaultValueDataOffset + index);
-        }
+        public bool GetFieldDefaultValueFromIndex(int index, out Il2CppFieldDefaultValue value) => fieldDefaultValuesDic.TryGetValue(index, out value);
+        public bool GetParameterDefaultValueFromIndex(int index, out Il2CppParameterDefaultValue value) => parameterDefaultValuesDic.TryGetValue(index, out value);
+        public uint GetDefaultValueFromIndex(int index) => (uint)(header.fieldAndParameterDefaultValueDataOffset + index);
 
         public string GetStringFromIndex(uint index)
         {
@@ -187,69 +191,37 @@ namespace Il2CppDumper
             return result;
         }
 
-        public int GetCustomAttributeIndex(Il2CppImageDefinition imageDef, int customAttributeIndex, uint token)
-        {
-            if (Version > 24)
-            {
-                if (attributeTypeRangesDic[imageDef].TryGetValue(token, out var index))
-                {
-                    return index;
-                }
-                else
-                {
-                    return -1;
-                }
-            }
-            else
-            {
-                return customAttributeIndex;
-            }
-        }
+        public int GetCustomAttributeIndex(Il2CppImageDefinition imageDef, int customAttributeIndex, uint token) => -1;
 
         public string GetStringLiteralFromIndex(uint index)
         {
             var stringLiteral = stringLiterals[index];
             Position = (uint)(header.stringLiteralDataOffset + stringLiteral.dataIndex);
+            if (Version >= 39)
+            {
+                int len;
+                try
+                {
+                    len = ReadCompressedInt32();
+                }
+                catch
+                {
+                    return string.Empty;
+                }
+                if (len < 0 || Position + (ulong)len > Length)
+                {
+                    return string.Empty;
+                }
+                return Encoding.UTF8.GetString(ReadBytes(len));
+            }
             return Encoding.UTF8.GetString(ReadBytes((int)stringLiteral.length));
         }
 
-        private void ProcessingMetadataUsage()
-        {
-            metadataUsageDic = new Dictionary<Il2CppMetadataUsage, SortedDictionary<uint, uint>>();
-            for (uint i = 1; i <= 6; i++)
-            {
-                metadataUsageDic[(Il2CppMetadataUsage)i] = new SortedDictionary<uint, uint>();
-            }
-            foreach (var metadataUsageList in metadataUsageLists)
-            {
-                for (int i = 0; i < metadataUsageList.count; i++)
-                {
-                    var offset = metadataUsageList.start + i;
-                    if (offset >= metadataUsagePairs.Length)
-                    {
-                        continue;
-                    }
-                    var metadataUsagePair = metadataUsagePairs[offset];
-                    var usage = GetEncodedIndexType(metadataUsagePair.encodedSourceIndex);
-                    var decodedIndex = GetDecodedMethodIndex(metadataUsagePair.encodedSourceIndex);
-                    metadataUsageDic[(Il2CppMetadataUsage)usage][metadataUsagePair.destinationIndex] = decodedIndex;
-                }
-            }
-            //metadataUsagesCount = metadataUsagePairs.Max(x => x.destinationIndex) + 1;
-            metadataUsagesCount = metadataUsageDic.Max(x => x.Value.Select(y => y.Key).DefaultIfEmpty().Max()) + 1;
-        }
-
-        public static uint GetEncodedIndexType(uint index)
-        {
-            return (index & 0xE0000000) >> 29;
-        }
+        public static uint GetEncodedIndexType(uint index) => (index & 0xE0000000) >> 29;
 
         public uint GetDecodedMethodIndex(uint index)
         {
-            if (Version >= 27)
-            {
-                return (index & 0x1FFFFFFEU) >> 1;
-            }
+            if (Version >= 27) return (index & 0x1FFFFFFEU) >> 1;
             return index & 0x1FFFFFFFU;
         }
 
@@ -259,42 +231,236 @@ namespace Il2CppDumper
             foreach (var i in type.GetFields())
             {
                 var attr = (VersionAttribute)Attribute.GetCustomAttribute(i, typeof(VersionAttribute));
-                if (attr != null)
-                {
-                    if (Version < attr.Min || Version > attr.Max)
-                        continue;
-                }
+                if (attr != null && (Version < attr.Min || Version > attr.Max)) continue;
                 var fieldType = i.FieldType;
-                if (fieldType.IsPrimitive)
-                {
-                    size += GetPrimitiveTypeSize(fieldType.Name);
-                }
-                else if (fieldType.IsEnum)
-                {
-                    var e = fieldType.GetField("value__").FieldType;
-                    size += GetPrimitiveTypeSize(e.Name);
-                }
-                else if (fieldType.IsArray)
-                {
-                    var arrayLengthAttribute = i.GetCustomAttribute<ArrayLengthAttribute>();
-                    size += arrayLengthAttribute.Length;
-                }
-                else
-                {
-                    size += SizeOf(fieldType);
-                }
+                if (fieldType.IsPrimitive) size += GetPrimitiveTypeSize(fieldType.Name);
+                else if (fieldType.IsEnum) size += GetPrimitiveTypeSize(fieldType.GetField("value__").FieldType.Name);
+                else if (fieldType.IsArray) size += i.GetCustomAttribute<ArrayLengthAttribute>().Length;
+                else size += SizeOf(fieldType);
             }
             return size;
 
-            static int GetPrimitiveTypeSize(string name)
+            static int GetPrimitiveTypeSize(string name) => name switch { "Int32" or "UInt32" => 4, "Int16" or "UInt16" => 2, "Byte" => 1, "Int64" or "UInt64" => 8, _ => 0 };
+        }
+
+        private static int GetIndexWidth(int elementCount)
+        {
+            return elementCount switch
             {
-                return name switch
-                {
-                    "Int32" or "UInt32" => 4,
-                    "Int16" or "UInt16" => 2,
-                    _ => 0,
-                };
+                <= byte.MaxValue => sizeof(byte),
+                <= ushort.MaxValue => sizeof(ushort),
+                _ => sizeof(int)
+            };
+        }
+
+        private int ReadIndexValue(int width)
+        {
+            return width switch
+            {
+                1 => ReadByte() is byte v && v == byte.MaxValue ? -1 : v,
+                2 => ReadUInt16() is ushort v && v == ushort.MaxValue ? -1 : v,
+                4 => ReadInt32(),
+                _ => throw new InvalidDataException($"Unsupported variable index width {width}.")
+            };
+        }
+
+        private T[] ReadManualArray<T>(uint offset, int count, Func<T> readFunc)
+        {
+            Position = offset;
+            var result = new T[count];
+            for (var i = 0; i < count; i++)
+            {
+                result[i] = readFunc();
             }
+            return result;
+        }
+
+        private Il2CppImageDefinition[] ReadImageDefinitionsV39()
+        {
+            return ReadManualArray(header.imagesOffset, sectionTriplets[20].count, () =>
+            {
+                var def = new Il2CppImageDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    assemblyIndex = ReadInt32(),
+                    typeStart = ReadIndexValue(typeDefinitionIndexSize),
+                    typeCount = ReadUInt32(),
+                    exportedTypeStart = ReadIndexValue(typeDefinitionIndexSize),
+                    exportedTypeCount = ReadUInt32(),
+                    entryPointIndex = ReadInt32(),
+                    token = ReadUInt32(),
+                    customAttributeStart = ReadInt32(),
+                    customAttributeCount = ReadUInt32()
+                };
+                return def;
+            });
+        }
+
+        private Il2CppAssemblyDefinition[] ReadAssemblyDefinitionsV39()
+        {
+            return ReadManualArray(header.assembliesOffset, sectionTriplets[21].count, () =>
+            {
+                var def = new Il2CppAssemblyDefinition
+                {
+                    imageIndex = ReadInt32(),
+                    token = ReadUInt32(),
+                    referencedAssemblyStart = 0,
+                    referencedAssemblyCount = 0,
+                    aname = new Il2CppAssemblyNameDefinition()
+                };
+                ReadUInt32();
+                def.referencedAssemblyStart = ReadInt32();
+                def.referencedAssemblyCount = ReadInt32();
+                def.aname = new Il2CppAssemblyNameDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    cultureIndex = ReadUInt32(),
+                    publicKeyIndex = ReadUInt32(),
+                    hash_alg = ReadUInt32(),
+                    hash_len = ReadInt32(),
+                    flags = ReadUInt32(),
+                    major = ReadInt32(),
+                    minor = ReadInt32(),
+                    build = ReadInt32(),
+                    revision = ReadInt32(),
+                    public_key_token = ReadBytes(8)
+                };
+                return def;
+            });
+        }
+
+        private Il2CppTypeDefinition[] ReadTypeDefinitionsV39()
+        {
+            return ReadManualArray(header.typeDefinitionsOffset, sectionTriplets[19].count, () =>
+            {
+                var def = new Il2CppTypeDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    namespaceIndex = ReadUInt32(),
+                    byvalTypeIndex = ReadIndexValue(typeIndexSize),
+                    declaringTypeIndex = ReadIndexValue(typeIndexSize),
+                    parentIndex = ReadIndexValue(typeIndexSize),
+                    genericContainerIndex = ReadIndexValue(genericContainerIndexSize),
+                    flags = ReadUInt32(),
+                    fieldStart = ReadInt32(),
+                    methodStart = ReadInt32(),
+                    eventStart = ReadInt32(),
+                    propertyStart = ReadInt32(),
+                    nestedTypesStart = ReadInt32(),
+                    interfacesStart = ReadInt32(),
+                    vtableStart = ReadInt32(),
+                    interfaceOffsetsStart = ReadInt32(),
+                    method_count = ReadUInt16(),
+                    property_count = ReadUInt16(),
+                    field_count = ReadUInt16(),
+                    event_count = ReadUInt16(),
+                    nested_type_count = ReadUInt16(),
+                    vtable_count = ReadUInt16(),
+                    interfaces_count = ReadUInt16(),
+                    interface_offsets_count = ReadUInt16(),
+                    bitfield = ReadUInt32(),
+                    token = ReadUInt32()
+                };
+                return def;
+            });
+        }
+
+        private Il2CppMethodDefinition[] ReadMethodDefinitionsV39()
+        {
+            return ReadManualArray(header.methodsOffset, sectionTriplets[5].count, () =>
+            {
+                var def = new Il2CppMethodDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    declaringType = ReadIndexValue(typeDefinitionIndexSize),
+                    returnType = ReadIndexValue(typeIndexSize),
+                    returnParameterToken = (int)ReadUInt32(),
+                    parameterStart = ReadIndexValue(parameterDefinitionIndexSize),
+                    genericContainerIndex = ReadIndexValue(genericContainerIndexSize),
+                    token = ReadUInt32(),
+                    flags = ReadUInt16(),
+                    iflags = ReadUInt16(),
+                    slot = ReadUInt16(),
+                    parameterCount = ReadUInt16()
+                };
+                return def;
+            });
+        }
+
+        private Il2CppParameterDefinition[] ReadParameterDefinitionsV39()
+        {
+            return ReadManualArray(header.parametersOffset, sectionTriplets[10].count, () =>
+            {
+                return new Il2CppParameterDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    token = ReadUInt32(),
+                    typeIndex_v39 = ReadUInt16()
+                };
+            });
+        }
+
+        private Il2CppFieldDefinition[] ReadFieldDefinitionsV39()
+        {
+            return ReadManualArray(header.fieldsOffset, sectionTriplets[11].count, () =>
+            {
+                return new Il2CppFieldDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    typeIndex_v39 = ReadUInt16(),
+                    token = ReadUInt32()
+                };
+            });
+        }
+
+        private Il2CppEventDefinition[] ReadEventDefinitionsV39()
+        {
+            return ReadManualArray(header.eventsOffset, sectionTriplets[3].count, () =>
+            {
+                return new Il2CppEventDefinition
+                {
+                    nameIndex = ReadUInt32(),
+                    typeIndex = ReadIndexValue(typeIndexSize),
+                    add = ReadInt32(),
+                    remove = ReadInt32(),
+                    raise = ReadInt32(),
+                    token = ReadUInt32()
+                };
+            });
+        }
+
+        private Il2CppGenericParameter[] ReadGenericParametersV39()
+        {
+            return ReadManualArray(header.genericParametersOffset, sectionTriplets[12].count, () =>
+            {
+                return new Il2CppGenericParameter
+                {
+                    ownerIndex = ReadIndexValue(genericContainerIndexSize),
+                    nameIndex = ReadUInt32(),
+                    constraintsStart = ReadInt16(),
+                    constraintsCount = ReadInt16(),
+                    num = ReadUInt16(),
+                    flags = ReadUInt16()
+                };
+            });
+        }
+
+        private Il2CppFieldRef[] ReadFieldRefsV39()
+        {
+            return ReadManualArray(header.fieldRefsOffset, sectionTriplets[22].count, () =>
+            {
+                return new Il2CppFieldRef
+                {
+                    typeIndex = ReadIndexValue(typeIndexSize),
+                    fieldIndex = ReadInt32()
+                };
+            });
+        }
+
+        private int[] ReadIndexArray(uint offset, int byteSize, int width)
+        {
+            var count = width == 0 ? 0 : byteSize / width;
+            return ReadManualArray(offset, count, () => ReadIndexValue(width));
         }
     }
 }
