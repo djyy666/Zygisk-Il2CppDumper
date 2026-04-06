@@ -31,6 +31,7 @@ namespace Il2CppDumper
         public Dictionary<string, ulong[]> codeGenModuleMethodPointers;
         public Dictionary<string, Dictionary<uint, Il2CppRGCTXDefinition[]>> rgctxsDictionary;
         public bool IsDumped;
+        public bool UsingFallbackCodeRegistration => usingFallbackCodeRegistration;
         protected bool usingFallbackCodeRegistration;
 
         public abstract ulong MapVATR(ulong addr);
@@ -371,15 +372,22 @@ namespace Il2CppDumper
         {
             if (Version >= 24.2)
             {
+                if (!codeGenModuleMethodPointers.TryGetValue(imageName, out var ptrs))
+                {
+                    return 0;
+                }
                 var methodToken = methodDef.token;
-                var ptrs = codeGenModuleMethodPointers[imageName];
                 var methodPointerIndex = methodToken & 0x00FFFFFFu;
+                if (methodPointerIndex == 0 || methodPointerIndex > ptrs.Length)
+                {
+                    return 0;
+                }
                 return ptrs[methodPointerIndex - 1];
             }
             else
             {
                 var methodIndex = methodDef.methodIndex;
-                if (methodIndex >= 0)
+                if (methodIndex >= 0 && methodIndex < methodPointers.Length)
                 {
                     return methodPointers[methodIndex];
                 }

@@ -47,121 +47,72 @@ namespace Il2CppDumper
             {
                 var imageDef = metadata.imageDefs[imageIndex];
                 var imageName = metadata.GetStringFromIndex(imageDef.nameIndex);
-                var typeEnd = imageDef.typeStart + imageDef.typeCount;
-                for (int typeIndex = imageDef.typeStart; typeIndex < typeEnd; typeIndex++)
+                var typeStart = Math.Max(0, imageDef.typeStart);
+                var typeEnd = Math.Min(metadata.typeDefs.Length, imageDef.typeStart + imageDef.typeCount);
+                for (int typeIndex = typeStart; typeIndex < typeEnd; typeIndex++)
                 {
                     var typeDef = metadata.typeDefs[typeIndex];
-                    typeDefImageNames.Add(typeDef, imageName);
+                    typeDefImageNames[typeDef] = imageName;
                     CreateStructNameDic(typeDef);
                 }
             }
             // 生成后面处理泛型实例要用到的字典
             foreach (var il2CppType in il2Cpp.types.Where(x => x.type == Il2CppTypeEnum.IL2CPP_TYPE_GENERICINST))
             {
-                var genericClass = il2Cpp.MapVATR<Il2CppGenericClass>(il2CppType.data.generic_class);
-                var typeDef = executor.GetGenericClassTypeDefinition(genericClass);
-                if (typeDef == null)
+                try
+                {
+                    var genericClass = il2Cpp.MapVATR<Il2CppGenericClass>(il2CppType.data.generic_class);
+                    var typeDef = executor.GetGenericClassTypeDefinition(genericClass);
+                    if (typeDef == null || !structNameDic.TryGetValue(typeDef, out var typeBaseName))
+                    {
+                        continue;
+                    }
+                    var typeToReplaceName = FixName(executor.GetTypeDefName(typeDef, true, true));
+                    var typeReplaceName = FixName(executor.GetTypeName(il2CppType, true, false));
+                    var typeStructName = string.IsNullOrEmpty(typeToReplaceName)
+                        ? typeBaseName
+                        : typeBaseName.Replace(typeToReplaceName, typeReplaceName);
+                    nameGenericClassDic[typeStructName] = il2CppType;
+                    genericClassStructNameDic[il2CppType.data.generic_class] = typeStructName;
+                }
+                catch
                 {
                     continue;
                 }
-                var typeBaseName = structNameDic[typeDef];
-                var typeToReplaceName = FixName(executor.GetTypeDefName(typeDef, true, true));
-                var typeReplaceName = FixName(executor.GetTypeName(il2CppType, true, false));
-                var typeStructName = typeBaseName.Replace(typeToReplaceName, typeReplaceName);
-                nameGenericClassDic[typeStructName] = il2CppType;
-                genericClassStructNameDic[il2CppType.data.generic_class] = typeStructName;
             }
             // 处理函数
             foreach (var imageDef in metadata.imageDefs)
             {
                 var imageName = metadata.GetStringFromIndex(imageDef.nameIndex);
-                var typeEnd = imageDef.typeStart + imageDef.typeCount;
-                for (int typeIndex = imageDef.typeStart; typeIndex < typeEnd; typeIndex++)
+                var typeStart = Math.Max(0, imageDef.typeStart);
+                var typeEnd = Math.Min(metadata.typeDefs.Length, imageDef.typeStart + imageDef.typeCount);
+                for (int typeIndex = typeStart; typeIndex < typeEnd; typeIndex++)
                 {
-                    var typeDef = metadata.typeDefs[typeIndex];
-                    AddStruct(typeDef);
-                    var typeName = executor.GetTypeDefName(typeDef, true, true);
-                    var methodEnd = typeDef.methodStart + typeDef.method_count;
-                    for (var i = typeDef.methodStart; i < methodEnd; ++i)
+                    try
                     {
-                        var methodDef = metadata.methodDefs[i];
-                        var methodName = metadata.GetStringFromIndex(methodDef.nameIndex);
-                        var methodPointer = il2Cpp.GetMethodPointer(imageName, methodDef);
-                        if (methodPointer > 0)
+                        var typeDef = metadata.typeDefs[typeIndex];
+                        AddStruct(typeDef);
+                        var typeName = executor.GetTypeDefName(typeDef, true, true);
+                        var methodStart = Math.Max(0, typeDef.methodStart);
+                        var methodEnd = Math.Min(metadata.methodDefs.Length, typeDef.methodStart + typeDef.method_count);
+                        for (var i = methodStart; i < methodEnd; ++i)
                         {
-                            var methodTypeSignature = new List<Il2CppTypeEnum>();
-                            var scriptMethod = new ScriptMethod();
-                            json.ScriptMethod.Add(scriptMethod);
-                            scriptMethod.Address = il2Cpp.GetRVA(methodPointer);
-                            var methodFullName = typeName + "$$" + methodName;
-                            scriptMethod.Name = methodFullName;
-
-                            var methodReturnType = il2Cpp.types[methodDef.returnType];
-                            var returnType = ParseType(methodReturnType);
-                            if (methodReturnType.byref == 1)
+                            try
                             {
-                                returnType += "*";
-                            }
-                            methodTypeSignature.Add(methodReturnType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : methodReturnType.type);
-                            var signature = $"{returnType} {FixName(methodFullName)} (";
-                            var parameterStrs = new List<string>();
-                            if ((methodDef.flags & METHOD_ATTRIBUTE_STATIC) == 0)
-                            {
-                                var thisType = ParseType(il2Cpp.types[typeDef.byvalTypeIndex]);
-                                methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
-                                parameterStrs.Add($"{thisType} __this");
-                            }
-                            else if (il2Cpp.Version <= 24)
-                            {
-                                methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
-                                parameterStrs.Add($"Il2CppObject* __this");
-                            }
-                            for (var j = 0; j < methodDef.parameterCount; j++)
-                            {
-                                var parameterDef = metadata.parameterDefs[methodDef.parameterStart + j];
-                                var parameterName = metadata.GetStringFromIndex(parameterDef.nameIndex);
-                                var parameterType = il2Cpp.types[parameterDef.typeIndex];
-                                var parameterCType = ParseType(parameterType);
-                                if (parameterType.byref == 1)
-                                {
-                                    parameterCType += "*";
-                                }
-                                methodTypeSignature.Add(parameterType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : parameterType.type);
-                                parameterStrs.Add($"{parameterCType} {FixName(parameterName)}");
-                            }
-                            methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
-                            parameterStrs.Add("const MethodInfo* method");
-                            signature += string.Join(", ", parameterStrs);
-                            signature += ");";
-                            scriptMethod.Signature = signature;
-                            scriptMethod.TypeSignature = GetMethodTypeSignature(methodTypeSignature);
-                        }
-                        //泛型实例函数
-                        if (il2Cpp.methodDefinitionMethodSpecs.TryGetValue(i, out var methodSpecs))
-                        {
-                            foreach (var methodSpec in methodSpecs)
-                            {
-                                var genericMethodPointer = il2Cpp.methodSpecGenericMethodPointers[methodSpec];
-                                if (genericMethodPointer > 0)
+                                var methodDef = metadata.methodDefs[i];
+                                var methodName = metadata.GetStringFromIndex(methodDef.nameIndex);
+                                var methodPointer = il2Cpp.GetMethodPointer(imageName, methodDef);
+                                if (methodPointer > 0)
                                 {
                                     var methodTypeSignature = new List<Il2CppTypeEnum>();
                                     var scriptMethod = new ScriptMethod();
                                     json.ScriptMethod.Add(scriptMethod);
-                                    scriptMethod.Address = il2Cpp.GetRVA(genericMethodPointer);
-                                    var methodInfoName = $"MethodInfo_{scriptMethod.Address:X}";
-                                    var structTypeName = structNameDic[typeDef];
-                                    var rgctxs = GenerateRGCTX(imageName, methodDef);
-                                    if (methodInfoCache.Add(genericMethodPointer))
-                                    {
-                                        GenerateMethodInfo(methodInfoName, structTypeName, rgctxs);
-                                    }
-                                    (var methodSpecTypeName, var methodSpecMethodName) = executor.GetMethodSpecName(methodSpec, true);
-                                    var methodFullName = methodSpecTypeName + "$$" + methodSpecMethodName;
+                                    scriptMethod.Address = il2Cpp.GetRVA(methodPointer);
+                                    var methodFullName = typeName + "$$" + methodName;
                                     scriptMethod.Name = methodFullName;
 
-                                    var genericContext = executor.GetMethodSpecGenericContext(methodSpec);
                                     var methodReturnType = il2Cpp.types[methodDef.returnType];
-                                    var returnType = ParseType(methodReturnType, genericContext);
+                                    var returnType = ParseType(methodReturnType);
                                     if (methodReturnType.byref == 1)
                                     {
                                         returnType += "*";
@@ -171,30 +122,12 @@ namespace Il2CppDumper
                                     var parameterStrs = new List<string>();
                                     if ((methodDef.flags & METHOD_ATTRIBUTE_STATIC) == 0)
                                     {
-                                        string thisType;
-                                        if (methodSpec.classIndexIndex != -1)
+                                        if (typeDef.byvalTypeIndex < 0 || typeDef.byvalTypeIndex >= il2Cpp.types.Length)
                                         {
-                                            var typeBaseName = structNameDic[typeDef];
-                                            var typeToReplaceName = FixName(typeName);
-                                            var typeReplaceName = FixName(methodSpecTypeName);
-                                            var typeStructName = typeBaseName.Replace(typeToReplaceName, typeReplaceName);
-                                            if (nameGenericClassDic.TryGetValue(typeStructName, out var il2CppType))
-                                            {
-                                                thisType = ParseType(il2CppType);
-                                                methodTypeSignature.Add(il2CppType.type);
-                                            }
-                                            else
-                                            {
-                                                //没有单独的泛型实例类
-                                                thisType = ParseType(il2Cpp.types[typeDef.byvalTypeIndex]);
-                                                methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
-                                            }
+                                            continue;
                                         }
-                                        else
-                                        {
-                                            thisType = ParseType(il2Cpp.types[typeDef.byvalTypeIndex]);
-                                            methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
-                                        }
+                                        var thisType = ParseType(il2Cpp.types[typeDef.byvalTypeIndex]);
+                                        methodTypeSignature.Add(il2Cpp.types[typeDef.byvalTypeIndex].type);
                                         parameterStrs.Add($"{thisType} __this");
                                     }
                                     else if (il2Cpp.Version <= 24)
@@ -202,12 +135,20 @@ namespace Il2CppDumper
                                         methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
                                         parameterStrs.Add($"Il2CppObject* __this");
                                     }
-                                    for (var j = 0; j < methodDef.parameterCount; j++)
+                                    var parameterStart = Math.Max(0, methodDef.parameterStart);
+                                    var parameterEnd = Math.Min(metadata.parameterDefs.Length, methodDef.parameterStart + methodDef.parameterCount);
+                                    for (var parameterIndex = parameterStart; parameterIndex < parameterEnd; parameterIndex++)
                                     {
-                                        var parameterDef = metadata.parameterDefs[methodDef.parameterStart + j];
+                                        var parameterDef = metadata.parameterDefs[parameterIndex];
                                         var parameterName = metadata.GetStringFromIndex(parameterDef.nameIndex);
+                                        if (parameterDef.typeIndex < 0 || parameterDef.typeIndex >= il2Cpp.types.Length)
+                                        {
+                                            parameterStrs.Add($"void* {FixName(parameterName)}");
+                                            methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                            continue;
+                                        }
                                         var parameterType = il2Cpp.types[parameterDef.typeIndex];
-                                        var parameterCType = ParseType(parameterType, genericContext);
+                                        var parameterCType = ParseType(parameterType);
                                         if (parameterType.byref == 1)
                                         {
                                             parameterCType += "*";
@@ -216,14 +157,93 @@ namespace Il2CppDumper
                                         parameterStrs.Add($"{parameterCType} {FixName(parameterName)}");
                                     }
                                     methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
-                                    parameterStrs.Add($"const {methodInfoName}* method");
+                                    parameterStrs.Add("const MethodInfo* method");
                                     signature += string.Join(", ", parameterStrs);
                                     signature += ");";
                                     scriptMethod.Signature = signature;
                                     scriptMethod.TypeSignature = GetMethodTypeSignature(methodTypeSignature);
                                 }
+                                if (il2Cpp.methodDefinitionMethodSpecs.TryGetValue(i, out var methodSpecs))
+                                {
+                                    foreach (var methodSpec in methodSpecs)
+                                    {
+                                        if (!il2Cpp.methodSpecGenericMethodPointers.TryGetValue(methodSpec, out var genericMethodPointer) || genericMethodPointer <= 0)
+                                        {
+                                            continue;
+                                        }
+                                        if (methodSpec.methodDefinitionIndex < 0 || methodSpec.methodDefinitionIndex >= metadata.methodDefs.Length)
+                                        {
+                                            continue;
+                                        }
+                                        try
+                                        {
+                                            var methodTypeSignature = new List<Il2CppTypeEnum>();
+                                            var scriptMethod = new ScriptMethod();
+                                            json.ScriptMethod.Add(scriptMethod);
+                                            scriptMethod.Address = il2Cpp.GetRVA(genericMethodPointer);
+                                            var methodInfoName = $"MethodInfo_{scriptMethod.Address:X}";
+                                            var structTypeName = structNameDic.TryGetValue(typeDef, out var resolvedStructTypeName) ? resolvedStructTypeName : FixName(typeName);
+                                            var rgctxs = GenerateRGCTX(imageName, methodDef);
+                                            if (methodInfoCache.Add(genericMethodPointer))
+                                            {
+                                                GenerateMethodInfo(methodInfoName, structTypeName, rgctxs);
+                                            }
+                                            (var methodSpecTypeName, var methodSpecMethodName) = executor.GetMethodSpecName(methodSpec, true);
+                                            var methodFullName = methodSpecTypeName + "$$" + methodSpecMethodName;
+                                            scriptMethod.Name = methodFullName;
+                                            var genericContext = executor.GetMethodSpecGenericContext(methodSpec);
+                                            var methodReturnType = il2Cpp.types[methodDef.returnType];
+                                            var returnType = ParseType(methodReturnType, genericContext);
+                                            if (methodReturnType.byref == 1)
+                                            {
+                                                returnType += "*";
+                                            }
+                                            methodTypeSignature.Add(methodReturnType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : methodReturnType.type);
+                                            var signature = $"{returnType} {FixName(methodFullName)} (";
+                                            var parameterStrs = new List<string>();
+                                            parameterStrs.Add("void* __this");
+                                            methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                            var genericParameterStart = Math.Max(0, methodDef.parameterStart);
+                                            var genericParameterEnd = Math.Min(metadata.parameterDefs.Length, methodDef.parameterStart + methodDef.parameterCount);
+                                            for (var parameterIndex = genericParameterStart; parameterIndex < genericParameterEnd; parameterIndex++)
+                                            {
+                                                var parameterDef = metadata.parameterDefs[parameterIndex];
+                                                var parameterName = metadata.GetStringFromIndex(parameterDef.nameIndex);
+                                                if (parameterDef.typeIndex < 0 || parameterDef.typeIndex >= il2Cpp.types.Length)
+                                                {
+                                                    parameterStrs.Add($"void* {FixName(parameterName)}");
+                                                    methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                                    continue;
+                                                }
+                                                var parameterType = il2Cpp.types[parameterDef.typeIndex];
+                                                var parameterCType = ParseType(parameterType, genericContext);
+                                                if (parameterType.byref == 1)
+                                                {
+                                                    parameterCType += "*";
+                                                }
+                                                methodTypeSignature.Add(parameterType.byref == 1 ? Il2CppTypeEnum.IL2CPP_TYPE_PTR : parameterType.type);
+                                                parameterStrs.Add($"{parameterCType} {FixName(parameterName)}");
+                                            }
+                                            methodTypeSignature.Add(Il2CppTypeEnum.IL2CPP_TYPE_PTR);
+                                            parameterStrs.Add($"const {methodInfoName}* method");
+                                            signature += string.Join(", ", parameterStrs);
+                                            signature += ");";
+                                            scriptMethod.Signature = signature;
+                                            scriptMethod.TypeSignature = GetMethodTypeSignature(methodTypeSignature);
+                                        }
+                                        catch
+                                        {
+                                        }
+                                    }
+                                }
+                            }
+                            catch
+                            {
                             }
                         }
+                    }
+                    catch
+                    {
                     }
                 }
             }
@@ -372,10 +392,16 @@ namespace Il2CppDumper
                 value = x.Value,
                 address = $"0x{x.Address:X}"
             }).ToArray();
-            var jsonOptions = new JsonSerializerOptions() { WriteIndented = true, IncludeFields = true };
-            File.WriteAllText(outputDir + "stringliteral.json", JsonSerializer.Serialize(stringLiteralsArr, jsonOptions), new UTF8Encoding(false));
-            //写入文件
-            File.WriteAllText(outputDir + "script.json", JsonSerializer.Serialize(json, jsonOptions));
+            var stringJsonOptions = new JsonSerializerOptions() { WriteIndented = true };
+            using (var stringLiteralStream = File.Create(outputDir + "stringliteral.json"))
+            {
+                JsonSerializer.Serialize(stringLiteralStream, stringLiteralsArr, stringJsonOptions);
+            }
+            var scriptJsonOptions = new JsonSerializerOptions() { WriteIndented = false, IncludeFields = true };
+            using (var scriptStream = File.Create(outputDir + "script.json"))
+            {
+                JsonSerializer.Serialize(scriptStream, json, scriptJsonOptions);
+            }
             //il2cpp.h
             for (int i = 0; i < genericClassList.Count; i++)
             {
@@ -481,10 +507,27 @@ namespace Il2CppDumper
 
         private void AddMetadataUsageFieldInfo(ScriptJson json, uint index, ulong address)
         {
+            if (index >= metadata.fieldRefs.Length)
+            {
+                return;
+            }
             var fieldRef = metadata.fieldRefs[index];
+            if (fieldRef.typeIndex < 0 || fieldRef.typeIndex >= il2Cpp.types.Length)
+            {
+                return;
+            }
             var type = il2Cpp.types[fieldRef.typeIndex];
             var typeDef = GetTypeDefinition(type);
-            var fieldDef = metadata.fieldDefs[typeDef.fieldStart + fieldRef.fieldIndex];
+            if (typeDef == null)
+            {
+                return;
+            }
+            var fieldIndex = typeDef.fieldStart + fieldRef.fieldIndex;
+            if (fieldIndex < 0 || fieldIndex >= metadata.fieldDefs.Length)
+            {
+                return;
+            }
+            var fieldDef = metadata.fieldDefs[fieldIndex];
             var fieldName = executor.GetTypeName(type, true, false) + "." + metadata.GetStringFromIndex(fieldDef.nameIndex);
             var scriptMetadata = new ScriptMetadata();
             json.ScriptMetadata.Add(scriptMetadata);
@@ -541,6 +584,10 @@ namespace Il2CppDumper
 
         private string ParseType(Il2CppType il2CppType, Il2CppGenericContext context = null)
         {
+            if (il2CppType == null)
+            {
+                return "Il2CppObject*";
+            }
             switch (il2CppType.type)
             {
                 case Il2CppTypeEnum.IL2CPP_TYPE_VOID:
@@ -579,18 +626,24 @@ namespace Il2CppDumper
                 case Il2CppTypeEnum.IL2CPP_TYPE_VALUETYPE:
                     {
                         var typeDef = executor.GetTypeDefinitionFromIl2CppType(il2CppType);
+                        if (typeDef == null)
+                        {
+                            return "Il2CppObject";
+                        }
                         if (typeDef.IsEnum)
                         {
-                            if (metadata.Version >= 39)
+                            if (metadata.Version >= 39 && typeDef.parentIndex >= 0 && typeDef.parentIndex < il2Cpp.types.Length)
                                 return ParseType(il2Cpp.types[typeDef.parentIndex]);
-                            return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
+                            if (typeDef.elementTypeIndex >= 0 && typeDef.elementTypeIndex < il2Cpp.types.Length)
+                                return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
+                            return "int32_t";
                         }
-                        return structNameDic[typeDef] + "_o";
+                        return structNameDic.TryGetValue(typeDef, out var valueTypeName) ? valueTypeName + "_o" : "Il2CppObject";
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_CLASS:
                     {
                         var typeDef = executor.GetTypeDefinitionFromIl2CppType(il2CppType);
-                        return structNameDic[typeDef] + "_o*";
+                        return typeDef != null && structNameDic.TryGetValue(typeDef, out var classTypeName) ? classTypeName + "_o*" : "Il2CppObject*";
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_VAR:
                     {
@@ -616,18 +669,22 @@ namespace Il2CppDumper
                     {
                         var genericClass = il2Cpp.MapVATR<Il2CppGenericClass>(il2CppType.data.generic_class);
                         var typeDef = executor.GetGenericClassTypeDefinition(genericClass);
-                        var typeStructName = genericClassStructNameDic[il2CppType.data.generic_class];
+                        var typeStructName = genericClassStructNameDic.TryGetValue(il2CppType.data.generic_class, out var resolvedTypeStructName)
+                            ? resolvedTypeStructName
+                            : "System_Object";
                         if (structNameHashSet.Add(typeStructName))
                         {
                             genericClassList.Add(il2CppType.data.generic_class);
                         }
-                        if (typeDef.IsValueType)
+                        if (typeDef != null && typeDef.IsValueType)
                         {
                             if (typeDef.IsEnum)
                             {
-                                if (metadata.Version >= 39)
+                                if (metadata.Version >= 39 && typeDef.parentIndex >= 0 && typeDef.parentIndex < il2Cpp.types.Length)
                                     return ParseType(il2Cpp.types[typeDef.parentIndex]);
-                                return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
+                                if (typeDef.elementTypeIndex >= 0 && typeDef.elementTypeIndex < il2Cpp.types.Length)
+                                    return ParseType(il2Cpp.types[typeDef.elementTypeIndex]);
+                                return "int32_t";
                             }
                             return typeStructName + "_o";
                         }
@@ -774,11 +831,16 @@ namespace Il2CppDumper
         {
             if (typeDef.field_count > 0)
             {
-                var fieldEnd = typeDef.fieldStart + typeDef.field_count;
+                var fieldStart = Math.Max(0, typeDef.fieldStart);
+                var fieldEnd = Math.Min(metadata.fieldDefs.Length, typeDef.fieldStart + typeDef.field_count);
                 var cache = new HashSet<string>(StringComparer.Ordinal);
-                for (var i = typeDef.fieldStart; i < fieldEnd; ++i)
+                for (var i = fieldStart; i < fieldEnd; ++i)
                 {
                     var fieldDef = metadata.fieldDefs[i];
+                    if (fieldDef.typeIndex < 0 || fieldDef.typeIndex >= il2Cpp.types.Length)
+                    {
+                        continue;
+                    }
                     var fieldType = il2Cpp.types[fieldDef.typeIndex];
                     if ((fieldType.attrs & FIELD_ATTRIBUTE_LITERAL) != 0)
                     {
@@ -791,7 +853,7 @@ namespace Il2CppDumper
                     var fieldName = FixName(metadata.GetStringFromIndex(fieldDef.nameIndex));
                     if (!cache.Add(fieldName))
                     {
-                        fieldName = $"_{i - typeDef.fieldStart}_{fieldName}";
+                        fieldName = $"_{i - fieldStart}_{fieldName}";
                     }
                     structFieldInfo.FieldName = fieldName;
                     structFieldInfo.IsValueType = IsValueType(fieldType, context);
@@ -941,11 +1003,16 @@ namespace Il2CppDumper
         private void ParseArrayClassStruct(Il2CppType il2CppType, Il2CppGenericContext context)
         {
             var structName = GetIl2CppStructName(il2CppType, context);
+            if (string.IsNullOrEmpty(structName))
+            {
+                structName = "System_Object";
+            }
+            var itemType = ParseType(il2CppType, context);
             arrayClassHeader.Append($"struct {structName}_array {{\n" +
                 $"\tIl2CppObject obj;\n" +
                 $"\tIl2CppArrayBounds *bounds;\n" +
                 $"\til2cpp_array_size_t max_length;\n" +
-                $"\t{ParseType(il2CppType, context)} m_Items[65535];\n" +
+                $"\t{itemType} m_Items[65535];\n" +
                 $"}};\n");
         }
 
@@ -984,7 +1051,25 @@ namespace Il2CppDumper
 
         private void CreateStructNameDic(Il2CppTypeDefinition typeDef)
         {
-            var typeName = executor.GetTypeDefName(typeDef, true, true);
+            if (structNameDic.ContainsKey(typeDef))
+            {
+                return;
+            }
+            string typeName;
+            try
+            {
+                typeName = executor.GetTypeDefName(typeDef, true, true);
+            }
+            catch
+            {
+                var namespaceName = metadata.GetStringFromIndex(typeDef.namespaceIndex);
+                var rawTypeName = metadata.GetStringFromIndex(typeDef.nameIndex);
+                if (string.IsNullOrEmpty(rawTypeName))
+                {
+                    rawTypeName = $"type_{structNameDic.Count}";
+                }
+                typeName = string.IsNullOrEmpty(namespaceName) ? rawTypeName : namespaceName + "." + rawTypeName;
+            }
             var typeStructName = FixName(typeName);
             var uniqueName = GetUniqueName(typeStructName);
             structNameDic.Add(typeDef, uniqueName);
@@ -1163,6 +1248,10 @@ namespace Il2CppDumper
 
         private string GetIl2CppStructName(Il2CppType il2CppType, Il2CppGenericContext context = null)
         {
+            if (il2CppType == null)
+            {
+                return "System_Object";
+            }
             switch (il2CppType.type)
             {
                 case Il2CppTypeEnum.IL2CPP_TYPE_VOID:
@@ -1187,7 +1276,11 @@ namespace Il2CppDumper
                 case Il2CppTypeEnum.IL2CPP_TYPE_OBJECT:
                     {
                         var typeDef = executor.GetTypeDefinitionFromIl2CppType(il2CppType);
-                        return structNameDic[typeDef];
+                        if (typeDef != null && structNameDic.TryGetValue(typeDef, out var objectTypeName))
+                        {
+                            return objectTypeName;
+                        }
+                        return "System_Object";
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_PTR:
                     {
@@ -1219,7 +1312,10 @@ namespace Il2CppDumper
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_GENERICINST:
                     {
-                        var typeStructName = genericClassStructNameDic[il2CppType.data.generic_class];
+                        if (!genericClassStructNameDic.TryGetValue(il2CppType.data.generic_class, out var typeStructName))
+                        {
+                            return "System_Object";
+                        }
                         if (structNameHashSet.Add(typeStructName))
                         {
                             genericClassList.Add(il2CppType.data.generic_class);
@@ -1243,7 +1339,7 @@ namespace Il2CppDumper
                         return "System_Object";
                     }
                 default:
-                    throw new NotSupportedException();
+                    return "System_Object";
             }
         }
 

@@ -11,10 +11,13 @@ namespace Il2CppDumper
     {
         private static readonly byte[] FeatureBytes1 = { 0x2, 0x0, 0x80, 0xD2 };//MOV X2, #0
         private static readonly byte[] FeatureBytes2 = { 0x3, 0x0, 0x80, 0x52 };//MOV W3, #0
+        private const int MaxMetadataFallbackCandidates = 24;
+        private const long MaxReasonableRegistrationCount = 0x400000;
         private readonly List<MachoSection64Bit> sections = new();
         private readonly ulong vmaddr;
         private const long MaxReasonableModuleMethodCount = 0x200000;
         private int lastImageCount;
+        private int lastTypeDefinitionsCount;
 
         public Macho64(Stream stream) : base(stream)
         {
@@ -245,6 +248,7 @@ namespace Il2CppDumper
         public override bool PlusSearch(int methodCount, int typeDefinitionsCount, int imageCount)
         {
             lastImageCount = imageCount;
+            lastTypeDefinitionsCount = typeDefinitionsCount;
             var sectionHelper = GetSectionHelper(methodCount, typeDefinitionsCount, imageCount);
             var codeRegistration = sectionHelper.FindCodeRegistration();
             var metadataRegistration = sectionHelper.FindMetadataRegistration();
@@ -253,6 +257,10 @@ namespace Il2CppDumper
                 return true;
             }
             if (metadataRegistration != 0 && TryAutoPlusInit(0, metadataRegistration))
+            {
+                return true;
+            }
+            if (SearchMetadataRegistrationFallback(typeDefinitionsCount))
             {
                 return true;
             }
@@ -271,7 +279,12 @@ namespace Il2CppDumper
 
         public override SectionHelper GetSectionHelper(int methodCount, int typeDefinitionsCount, int imageCount)
         {
-            var data = sections.Where(x => x.sectname == "__const" || x.sectname == "__cstring" || x.sectname == "__data").ToArray();
+            var data = sections.Where(x =>
+                x.sectname == "__const" ||
+                x.sectname == "__cstring" ||
+                x.sectname == "__data" ||
+                x.sectname == "__data_const" ||
+                x.sectname == "__auth_ptr").ToArray();
             var code = sections.Where(x => x.flags == 0x80000400).ToArray();
             var bss = sections.Where(x => x.flags == 1u).ToArray();
             var sectionHelper = new SectionHelper(this, methodCount, typeDefinitionsCount, metadataUsagesCount, imageCount);
@@ -335,6 +348,78 @@ namespace Il2CppDumper
                     Version = originalVersion;
                 }
             }
+        }
+
+        private bool SearchMetadataRegistrationFallback(int typeDefinitionsCount)
+        {
+            var candidates = CollectMetadataRegistrationCandidates(typeDefinitionsCount);
+            Console.WriteLine($"PlusSearch: MachO metadata fallback candidate count={candidates.Count}");
+            foreach (var candidate in candidates)
+            {
+                if (TryAutoPlusInit(0, candidate))
+                {
+                    Console.WriteLine($"PlusSearch: MachO metadata fallback succeeded ({candidate:x})");
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private List<ulong> CollectMetadataRegistrationCandidates(int typeDefinitionsCount)
+        {
+            var candidates = new List<ulong>();
+            foreach (var section in GetReadableDataSections())
+            {
+                var size = GetReadableSectionSize(section);
+                if (size < (int)PointerSize * 12)
+                {
+                    continue;
+                }
+                Position = section.offset;
+                var pointers = ReadClassArray<ulong>(size / 8);
+                for (int i = 10; i < pointers.Length - 2; i++)
+                {
+                    if ((long)pointers[i] != typeDefinitionsCount)
+                    {
+                        continue;
+                    }
+                    var candidate = section.addr + (ulong)i * PointerSize - PointerSize * 10;
+                    if (!IsAlignedPointer(candidate) ||
+                        !TryMapToDataOffset(candidate, out _) ||
+                        candidates.Contains(candidate) ||
+                        !IsValidMetadataRegistrationCandidate(candidate, typeDefinitionsCount))
+                    {
+                        continue;
+                    }
+                    candidates.Add(candidate);
+                    if (candidates.Count >= MaxMetadataFallbackCandidates)
+                    {
+                        return candidates;
+                    }
+                }
+            }
+            foreach (var section in GetReadableDataSections())
+            {
+                var size = GetReadableSectionSize(section);
+                if (size < 0x80)
+                {
+                    continue;
+                }
+                for (var offset = 0; offset <= size - 0x80; offset += (int)PointerSize)
+                {
+                    var candidate = section.addr + (ulong)offset;
+                    if (!IsValidMetadataRegistrationCandidate(candidate, typeDefinitionsCount) || candidates.Contains(candidate))
+                    {
+                        continue;
+                    }
+                    candidates.Add(candidate);
+                    if (candidates.Count >= MaxMetadataFallbackCandidates)
+                    {
+                        return candidates;
+                    }
+                }
+            }
+            return candidates;
         }
 
         private bool TryFindCodeGenModulesList(out ulong start, out ulong moduleCount)
@@ -421,7 +506,7 @@ namespace Il2CppDumper
 
         private bool IsValidCodeGenModuleCandidate(ulong candidate)
         {
-            if (candidate == 0)
+            if (!IsAlignedPointer(candidate) || !TryMapToReadableOffset(candidate, out _))
             {
                 return false;
             }
@@ -496,6 +581,147 @@ namespace Il2CppDumper
                 }
             }
             return result;
+        }
+
+        private bool IsValidMetadataRegistrationCandidate(ulong candidate, int typeDefinitionsCount)
+        {
+            if (!IsAlignedPointer(candidate) || !TryMapToDataOffset(candidate, out _))
+            {
+                return false;
+            }
+            try
+            {
+                var registration = MapVATR<Il2CppMetadataRegistration>(candidate);
+                if (registration.typesCount <= 0 ||
+                    registration.typesCount > MaxReasonableRegistrationCount ||
+                    registration.genericInstsCount < 0 ||
+                    registration.genericInstsCount > MaxReasonableRegistrationCount ||
+                    registration.methodSpecsCount < 0 ||
+                    registration.methodSpecsCount > MaxReasonableRegistrationCount ||
+                    registration.fieldOffsetsCount < 0 ||
+                    registration.fieldOffsetsCount > MaxReasonableRegistrationCount)
+                {
+                    return false;
+                }
+                if (typeDefinitionsCount > 0 &&
+                    (registration.typesCount < typeDefinitionsCount || registration.fieldOffsetsCount < typeDefinitionsCount))
+                {
+                    return false;
+                }
+                if (!IsPointerInDataVa(registration.types) ||
+                    !IsPointerInDataVa(registration.fieldOffsets) ||
+                    !IsPointerInDataVa(registration.methodSpecs))
+                {
+                    return false;
+                }
+                if (!IsValidTypePointerArray(registration.types, registration.typesCount))
+                {
+                    return false;
+                }
+                return registration.types != 0 &&
+                       registration.genericMethodTable != 0 &&
+                       registration.methodSpecs != 0 &&
+                       registration.fieldOffsets != 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsValidTypePointerArray(ulong arrayPointer, long count)
+        {
+            if (!IsAlignedPointer(arrayPointer) || count <= 0 || count > MaxReasonableRegistrationCount)
+            {
+                return false;
+            }
+            try
+            {
+                var sampleCount = (ulong)Math.Min(count, 3);
+                var typePointers = MapVATR<ulong>(arrayPointer, sampleCount);
+                if (typePointers.Length == 0)
+                {
+                    return false;
+                }
+                foreach (var typePointer in typePointers)
+                {
+                    if (!IsValidIl2CppTypeCandidate(typePointer))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsValidIl2CppTypeCandidate(ulong candidate)
+        {
+            if (!IsAlignedPointer(candidate) || !TryMapToDataOffset(candidate, out _))
+            {
+                return false;
+            }
+            try
+            {
+                var type = MapVATR<Il2CppType>(candidate);
+                var typeEnum = (type.bits >> 16) & 0xff;
+                return typeEnum > 0 && typeEnum <= 0xff;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsPointerInDataVa(ulong pointer)
+        {
+            return pointer != 0 && GetReadableDataSections().Any(x => pointer >= x.addr && pointer < x.addr + x.size);
+        }
+
+        private bool IsAlignedPointer(ulong value)
+        {
+            return value != 0 && (value % PointerSize) == 0;
+        }
+
+        private bool TryMapToReadableOffset(ulong addr, out ulong offset)
+        {
+            var section = sections.FirstOrDefault(x => addr >= x.addr && addr < x.addr + x.size && x.sectname != "__bss");
+            if (section != null)
+            {
+                offset = addr - section.addr + section.offset;
+                return true;
+            }
+            offset = 0;
+            return false;
+        }
+
+        private bool TryMapToDataOffset(ulong addr, out ulong offset)
+        {
+            var section = GetReadableDataSections().FirstOrDefault(x => addr >= x.addr && addr < x.addr + x.size);
+            if (section != null)
+            {
+                offset = addr - section.addr + section.offset;
+                return true;
+            }
+            offset = 0;
+            return false;
+        }
+
+        private int GetReadableSectionSize(MachoSection64Bit section)
+        {
+            var available = (long)Math.Min(section.size, (ulong)Math.Max(0, Length - section.offset));
+            if (available <= 0)
+            {
+                return 0;
+            }
+            if (available > int.MaxValue)
+            {
+                return int.MaxValue;
+            }
+            return (int)available;
         }
 
         private IEnumerable<MachoSection64Bit> GetReadableDataSections()

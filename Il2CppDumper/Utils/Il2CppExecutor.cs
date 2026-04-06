@@ -32,6 +32,8 @@ namespace Il2CppDumper
             {28,"object"},
         };
         public ulong[] customAttributeGenerators;
+        [ThreadStatic]
+        private static HashSet<int> typeNameResolutionStack;
 
         public Il2CppExecutor(Metadata metadata, Il2Cpp il2Cpp)
         {
@@ -82,6 +84,10 @@ namespace Il2CppDumper
                 case Il2CppTypeEnum.IL2CPP_TYPE_MVAR:
                     {
                         var param = GetGenericParameteFromIl2CppType(il2CppType);
+                        if (param == null)
+                        {
+                            return "T";
+                        }
                         return metadata.GetStringFromIndex(param.nameIndex);
                     }
                 case Il2CppTypeEnum.IL2CPP_TYPE_CLASS:
@@ -100,82 +106,118 @@ namespace Il2CppDumper
                         {
                             typeDef = GetTypeDefinitionFromIl2CppType(il2CppType);
                         }
-                        if (typeDef.declaringTypeIndex != -1)
+                        if (typeDef == null)
                         {
-                            str += GetTypeName(il2Cpp.types[typeDef.declaringTypeIndex], addNamespace, true);
-                            str += '.';
+                            return "unknown_type";
                         }
-                        else if (addNamespace)
+                        var guardKey = GetTypeNameGuardKey(typeDef, il2CppType.type, is_nested);
+                        if (!EnterTypeNameGuard(guardKey))
                         {
-                            var @namespace = metadata.GetStringFromIndex(typeDef.namespaceIndex);
-                            if (@namespace != "")
+                            return GetFallbackTypeDefName(typeDef, addNamespace);
+                        }
+                        try
+                        {
+                            if (typeDef.declaringTypeIndex >= 0 && typeDef.declaringTypeIndex < il2Cpp.types.Length)
                             {
-                                str += @namespace + ".";
+                                str += GetTypeName(il2Cpp.types[typeDef.declaringTypeIndex], addNamespace, true);
+                                str += '.';
                             }
-                        }
+                            else if (addNamespace)
+                            {
+                                var @namespace = metadata.GetStringFromIndex(typeDef.namespaceIndex);
+                                if (@namespace != "")
+                                {
+                                    str += @namespace + ".";
+                                }
+                            }
 
-                        var typeName = metadata.GetStringFromIndex(typeDef.nameIndex);
-                        var index = typeName.IndexOf("`");
-                        if (index != -1)
-                        {
-                            str += typeName[..index];
-                        }
-                        else
-                        {
-                            str += typeName;
-                        }
+                            var typeName = metadata.GetStringFromIndex(typeDef.nameIndex);
+                            var index = typeName.IndexOf("`");
+                            if (index != -1)
+                            {
+                                str += typeName[..index];
+                            }
+                            else
+                            {
+                                str += typeName;
+                            }
 
-                        if (is_nested)
+                            if (is_nested)
+                                return str;
+
+                            if (genericClass != null)
+                            {
+                                var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(genericClass.context.class_inst);
+                                str += GetGenericInstParams(genericInst);
+                            }
+                            else if (typeDef.genericContainerIndex >= 0 && typeDef.genericContainerIndex < metadata.genericContainers.Length)
+                            {
+                                var genericContainer = metadata.genericContainers[typeDef.genericContainerIndex];
+                                str += GetGenericContainerParams(genericContainer);
+                            }
+
                             return str;
-
-                        if (genericClass != null)
-                        {
-                            var genericInst = il2Cpp.MapVATR<Il2CppGenericInst>(genericClass.context.class_inst);
-                            str += GetGenericInstParams(genericInst);
                         }
-                        else if (typeDef.genericContainerIndex >= 0)
+                        finally
                         {
-                            var genericContainer = metadata.genericContainers[typeDef.genericContainerIndex];
-                            str += GetGenericContainerParams(genericContainer);
+                            ExitTypeNameGuard(guardKey);
                         }
-
-                        return str;
                     }
                 default:
-                    return TypeString[(int)il2CppType.type];
+                    return TypeString.TryGetValue((int)il2CppType.type, out var primitiveTypeName) ? primitiveTypeName : $"unk_{(int)il2CppType.type}";
             }
         }
 
         public string GetTypeDefName(Il2CppTypeDefinition typeDef, bool addNamespace, bool genericParameter)
         {
-            var prefix = string.Empty;
-            if (typeDef.declaringTypeIndex != -1)
+            if (typeDef == null)
             {
-                prefix = GetTypeName(il2Cpp.types[typeDef.declaringTypeIndex], addNamespace, true) + ".";
+                return "unknown_type";
             }
-            else if (addNamespace)
+            var guardKey = GetTypeNameGuardKey(typeDef, Il2CppTypeEnum.IL2CPP_TYPE_CLASS, false);
+            if (!EnterTypeNameGuard(guardKey))
             {
-                var @namespace = metadata.GetStringFromIndex(typeDef.namespaceIndex);
-                if (@namespace != "")
-                {
-                    prefix = @namespace + ".";
-                }
+                return GetFallbackTypeDefName(typeDef, addNamespace);
             }
-            var typeName = metadata.GetStringFromIndex(typeDef.nameIndex);
-            if (typeDef.genericContainerIndex >= 0)
+            try
             {
-                var index = typeName.IndexOf("`");
-                if (index != -1)
+                var prefix = string.Empty;
+                if (typeDef.declaringTypeIndex >= 0 && typeDef.declaringTypeIndex < il2Cpp.types.Length)
                 {
-                    typeName = typeName[..index];
+                    prefix = GetTypeName(il2Cpp.types[typeDef.declaringTypeIndex], addNamespace, true) + ".";
                 }
-                if (genericParameter)
+                else if (addNamespace)
                 {
-                    var genericContainer = metadata.genericContainers[typeDef.genericContainerIndex];
-                    typeName += GetGenericContainerParams(genericContainer);
+                    var @namespace = metadata.GetStringFromIndex(typeDef.namespaceIndex);
+                    if (@namespace != "")
+                    {
+                        prefix = @namespace + ".";
+                    }
                 }
+                var typeName = metadata.GetStringFromIndex(typeDef.nameIndex);
+                if (typeDef.genericContainerIndex >= 0 && typeDef.genericContainerIndex < metadata.genericContainers.Length)
+                {
+                    var index = typeName.IndexOf("`");
+                    if (index != -1)
+                    {
+                        typeName = typeName[..index];
+                    }
+                    if (genericParameter)
+                    {
+                        var genericContainer = metadata.genericContainers[typeDef.genericContainerIndex];
+                        typeName += GetGenericContainerParams(genericContainer);
+                    }
+                }
+                return prefix + typeName;
             }
-            return prefix + typeName;
+            catch
+            {
+                return GetFallbackTypeDefName(typeDef, addNamespace);
+            }
+            finally
+            {
+                ExitTypeNameGuard(guardKey);
+            }
         }
 
         public string GetGenericInstParams(Il2CppGenericInst genericInst)
@@ -296,11 +338,20 @@ namespace Il2CppDumper
             {
                 var offset = il2CppType.data.typeHandle - metadata.ImageBase - metadata.header.typeDefinitionsOffset;
                 var index = offset / (ulong)metadata.SizeOf(typeof(Il2CppTypeDefinition));
+                if (index >= (ulong)metadata.typeDefs.Length)
+                {
+                    return null;
+                }
                 return metadata.typeDefs[index];
             }
             else
             {
-                return metadata.typeDefs[il2CppType.data.klassIndex];
+                var klassIndex = il2CppType.data.klassIndex;
+                if (klassIndex < 0 || klassIndex >= metadata.typeDefs.Length)
+                {
+                    return null;
+                }
+                return metadata.typeDefs[klassIndex];
             }
         }
 
@@ -310,11 +361,20 @@ namespace Il2CppDumper
             {
                 var offset = il2CppType.data.genericParameterHandle - metadata.ImageBase - metadata.header.genericParametersOffset;
                 var index = offset / (ulong)metadata.SizeOf(typeof(Il2CppGenericParameter));
+                if (index >= (ulong)metadata.genericParameters.Length)
+                {
+                    return null;
+                }
                 return metadata.genericParameters[index];
             }
             else
             {
-                return metadata.genericParameters[il2CppType.data.genericParameterIndex];
+                var genericParameterIndex = il2CppType.data.genericParameterIndex;
+                if (genericParameterIndex < 0 || genericParameterIndex >= metadata.genericParameters.Length)
+                {
+                    return null;
+                }
+                return metadata.genericParameters[genericParameterIndex];
             }
         }
 
@@ -462,6 +522,42 @@ namespace Il2CppDumper
                     value = null;
                     return false;
             }
+        }
+
+        private static bool EnterTypeNameGuard(int key)
+        {
+            typeNameResolutionStack ??= new HashSet<int>();
+            return typeNameResolutionStack.Add(key);
+        }
+
+        private static void ExitTypeNameGuard(int key)
+        {
+            typeNameResolutionStack?.Remove(key);
+        }
+
+        private static int GetTypeNameGuardKey(Il2CppTypeDefinition typeDef, Il2CppTypeEnum typeEnum, bool isNested)
+        {
+            return HashCode.Combine(typeDef.nameIndex, typeDef.namespaceIndex, typeDef.declaringTypeIndex, (int)typeEnum, isNested);
+        }
+
+        private string GetFallbackTypeDefName(Il2CppTypeDefinition typeDef, bool addNamespace)
+        {
+            var typeName = metadata.GetStringFromIndex(typeDef.nameIndex);
+            var index = typeName.IndexOf("`");
+            if (index != -1)
+            {
+                typeName = typeName[..index];
+            }
+            if (string.IsNullOrEmpty(typeName))
+            {
+                typeName = "unknown_type";
+            }
+            if (!addNamespace)
+            {
+                return typeName;
+            }
+            var @namespace = metadata.GetStringFromIndex(typeDef.namespaceIndex);
+            return string.IsNullOrEmpty(@namespace) ? typeName : @namespace + "." + typeName;
         }
 
         public Il2CppTypeEnum ReadEncodedTypeEnum(BinaryReader reader, out Il2CppType enumType)

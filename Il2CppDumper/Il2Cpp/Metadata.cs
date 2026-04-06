@@ -126,6 +126,10 @@ namespace Il2CppDumper
                 var interfaceOffsetBytes = sectionTriplets[18].count != 0 ? sectionTriplets[18].size / sectionTriplets[18].count : 8;
                 typeIndexSize = Math.Max(1, interfaceOffsetBytes - sizeof(int));
             }
+            else if (Version == 31)
+            {
+                header = ReadHeaderV31(sanity, version);
+            }
             else
             {
                 header = ReadClass<Il2CppGlobalMetadataHeader>(0);
@@ -177,6 +181,78 @@ namespace Il2CppDumper
             return ReadClassArray<T>(addr, actualCount);
         }
 
+        private Il2CppGlobalMetadataHeader ReadHeaderV31(uint sanity, int version)
+        {
+            Position = 0;
+            var values = new uint[64];
+            var readCount = 0;
+            while (Position < Length && readCount < values.Length)
+            {
+                values[readCount++] = ReadUInt32();
+            }
+
+            (uint offset, int size) GetPair(int index)
+            {
+                var baseIndex = 2 + (index * 2);
+                if (baseIndex + 1 < readCount)
+                {
+                    return (values[baseIndex], (int)values[baseIndex + 1]);
+                }
+                return (0, 0);
+            }
+
+            var result = new Il2CppGlobalMetadataHeader
+            {
+                sanity = sanity,
+                version = version
+            };
+
+            var p0 = GetPair(0); result.stringLiteralOffset = p0.offset; result.stringLiteralSize = p0.size;
+            var p1 = GetPair(1); result.stringLiteralDataOffset = p1.offset; result.stringLiteralDataSize = p1.size;
+            var p2 = GetPair(2); result.stringOffset = p2.offset; result.stringSize = p2.size;
+            var p3 = GetPair(3); result.eventsOffset = p3.offset; result.eventsSize = p3.size;
+            var p4 = GetPair(4); result.propertiesOffset = p4.offset; result.propertiesSize = p4.size;
+            var p5 = GetPair(5); result.methodsOffset = p5.offset; result.methodsSize = p5.size;
+            var p6 = GetPair(6); result.parameterDefaultValuesOffset = p6.offset; result.parameterDefaultValuesSize = p6.size;
+            var p7 = GetPair(7); result.fieldDefaultValuesOffset = p7.offset; result.fieldDefaultValuesSize = p7.size;
+            var p8 = GetPair(8); result.fieldAndParameterDefaultValueDataOffset = p8.offset; result.fieldAndParameterDefaultValueDataSize = p8.size;
+            var p9 = GetPair(9); result.fieldMarshaledSizesOffset = p9.offset; result.fieldMarshaledSizesSize = p9.size;
+            var p10 = GetPair(10); result.parametersOffset = p10.offset; result.parametersSize = p10.size;
+            var p11 = GetPair(11); result.fieldsOffset = p11.offset; result.fieldsSize = p11.size;
+            var p12 = GetPair(12); result.genericParametersOffset = p12.offset; result.genericParametersSize = p12.size;
+            var p13 = GetPair(13); result.genericParameterConstraintsOffset = p13.offset; result.genericParameterConstraintsSize = p13.size;
+            var p14 = GetPair(14); result.genericContainersOffset = p14.offset; result.genericContainersSize = p14.size;
+            var p15 = GetPair(15); result.nestedTypesOffset = p15.offset; result.nestedTypesSize = p15.size;
+            var p16 = GetPair(16); result.interfacesOffset = p16.offset; result.interfacesSize = p16.size;
+            var p17 = GetPair(17); result.vtableMethodsOffset = p17.offset; result.vtableMethodsSize = p17.size;
+            var p18 = GetPair(18); result.interfaceOffsetsOffset = (int)p18.offset; result.interfaceOffsetsSize = p18.size;
+            var p19 = GetPair(19); result.typeDefinitionsOffset = p19.offset; result.typeDefinitionsSize = p19.size;
+            var p20 = GetPair(20); result.imagesOffset = p20.offset; result.imagesSize = p20.size;
+            var p21 = GetPair(21); result.assembliesOffset = p21.offset; result.assembliesSize = p21.size;
+            var p22 = GetPair(22); result.fieldRefsOffset = p22.offset; result.fieldRefsSize = p22.size;
+            var p23 = GetPair(23); result.referencedAssembliesOffset = (int)p23.offset; result.referencedAssembliesSize = p23.size;
+            var p24 = GetPair(24); result.attributeDataOffset = p24.offset; result.attributeDataSize = p24.size;
+            var p25 = GetPair(25); result.attributeDataRangeOffset = p25.offset; result.attributeDataRangeSize = p25.size;
+            var p26 = GetPair(26); result.unresolvedVirtualCallParameterTypesOffset = (int)p26.offset; result.unresolvedVirtualCallParameterTypesSize = p26.size;
+            var p27 = GetPair(27); result.unresolvedVirtualCallParameterRangesOffset = (int)p27.offset; result.unresolvedVirtualCallParameterRangesSize = p27.size;
+            var p28 = GetPair(28); result.windowsRuntimeTypeNamesOffset = (int)p28.offset; result.windowsRuntimeTypeNamesSize = p28.size;
+            var p29 = GetPair(29); result.managedTypeIndicesOffset = (int)p29.offset; result.managedTypeIndicesSize = p29.size;
+            var p30 = GetPair(30); result.exportedTypeDefinitionsOffset = (int)p30.offset; result.exportedTypeDefinitionsSize = p30.size;
+
+            result.rgctxEntriesOffset = 0;
+            result.rgctxEntriesCount = 0;
+            result.metadataUsageListsOffset = 0;
+            result.metadataUsageListsCount = 0;
+            result.metadataUsagePairsOffset = 0;
+            result.metadataUsagePairsCount = 0;
+            result.attributesInfoOffset = 0;
+            result.attributesInfoCount = 0;
+            result.attributeTypesOffset = 0;
+            result.attributeTypesCount = 0;
+
+            return result;
+        }
+
         public bool GetFieldDefaultValueFromIndex(int index, out Il2CppFieldDefaultValue value) => fieldDefaultValuesDic.TryGetValue(index, out value);
         public bool GetParameterDefaultValueFromIndex(int index, out Il2CppParameterDefaultValue value) => parameterDefaultValuesDic.TryGetValue(index, out value);
         public uint GetDefaultValueFromIndex(int index) => (uint)(header.fieldAndParameterDefaultValueDataOffset + index);
@@ -185,7 +261,22 @@ namespace Il2CppDumper
         {
             if (!stringCache.TryGetValue(index, out var result))
             {
-                result = ReadStringToNull(header.stringOffset + index);
+                var addr = (ulong)header.stringOffset + index;
+                if (addr >= Length)
+                {
+                    result = string.Empty;
+                }
+                else
+                {
+                    try
+                    {
+                        result = ReadStringToNull(addr);
+                    }
+                    catch
+                    {
+                        result = string.Empty;
+                    }
+                }
                 stringCache.Add(index, result);
             }
             return result;
@@ -240,7 +331,7 @@ namespace Il2CppDumper
             }
             return size;
 
-            static int GetPrimitiveTypeSize(string name) => name switch { "Int32" or "UInt32" => 4, "Int16" or "UInt16" => 2, "Byte" => 1, "Int64" or "UInt64" => 8, _ => 0 };
+            static int GetPrimitiveTypeSize(string name) => name switch { "Int32" or "UInt32" => 4, "Int16" or "UInt16" => 2, "Byte" => 1, "Int64" or "UInt64" => 8, "Single" => 4, "Double" => 8, "Boolean" => 1, _ => 0 };
         }
 
         private static int GetIndexWidth(int elementCount)

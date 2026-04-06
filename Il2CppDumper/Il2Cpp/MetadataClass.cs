@@ -225,7 +225,7 @@ namespace Il2CppDumper
 
         public bool IsValueType => (Version >= 39) ? false : (bitfield & 0x1) == 1; // Placeholder
         public bool IsEnum => (Version >= 39) ? false : ((bitfield >> 1) & 0x1) == 1; // Placeholder
-        public double Version;
+        public double Version { get; set; }
     }
 
     public class Il2CppMethodDefinition

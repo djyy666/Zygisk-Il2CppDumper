@@ -259,23 +259,40 @@ namespace Il2CppDumper
 
         private static void Dump(Metadata metadata, Il2Cpp il2Cpp, string outputDir)
         {
-            Console.WriteLine("Dumping...");
             var executor = new Il2CppExecutor(metadata, il2Cpp);
-            var decompiler = new Il2CppDecompiler(executor);
-            decompiler.Decompile(config, outputDir);
-            Console.WriteLine("Done!");
             if (config.GenerateStruct)
             {
                 Console.WriteLine("Generate struct...");
-                var scriptGenerator = new StructGenerator(executor);
-                scriptGenerator.WriteScript(outputDir);
-                Console.WriteLine("Done!");
+                try
+                {
+                    var scriptGenerator = new StructGenerator(executor);
+                    scriptGenerator.WriteScript(outputDir);
+                    Console.WriteLine("Done!");
+                }
+                catch (Exception ex)
+                {
+                    File.WriteAllText(Path.Combine(outputDir, "_struct_error.txt"), ex.ToString());
+                    Console.WriteLine(ex);
+                    Console.WriteLine("ERROR: Generate struct skipped due to unsupported metadata layout.");
+                }
             }
+            Console.WriteLine("Dumping...");
+            var decompiler = new Il2CppDecompiler(executor);
+            decompiler.Decompile(config, outputDir);
+            Console.WriteLine("Done!");
             if (config.GenerateDummyDll)
             {
                 Console.WriteLine("Generate dummy dll...");
-                DummyAssemblyExporter.Export(executor, outputDir, config.DummyDllAddToken);
-                Console.WriteLine("Done!");
+                try
+                {
+                    DummyAssemblyExporter.Export(executor, outputDir, config.DummyDllAddToken);
+                    Console.WriteLine("Done!");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine(ex);
+                    Console.WriteLine("ERROR: Generate dummy dll skipped due to unsupported metadata layout.");
+                }
             }
         }
     }
