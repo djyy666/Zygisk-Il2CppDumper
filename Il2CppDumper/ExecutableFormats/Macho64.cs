@@ -13,6 +13,8 @@ namespace Il2CppDumper
         private static readonly byte[] FeatureBytes2 = { 0x3, 0x0, 0x80, 0x52 };//MOV W3, #0
         private readonly List<MachoSection64Bit> sections = new();
         private readonly ulong vmaddr;
+        private const long MaxReasonableModuleMethodCount = 0x200000;
+        private int lastImageCount;
 
         public Macho64(Stream stream) : base(stream)
         {
@@ -68,7 +70,11 @@ namespace Il2CppDumper
 
         public override ulong MapVATR(ulong addr)
         {
-            var section = sections.First(x => addr >= x.addr && addr <= x.addr + x.size);
+            var section = sections.FirstOrDefault(x => addr >= x.addr && addr < x.addr + x.size);
+            if (section == null)
+            {
+                throw new InvalidOperationException($"Unable to map VA 0x{addr:X} to a Mach-O section.");
+            }
             if (section.sectname == "__bss")
             {
                 throw new Exception();
@@ -238,10 +244,19 @@ namespace Il2CppDumper
 
         public override bool PlusSearch(int methodCount, int typeDefinitionsCount, int imageCount)
         {
+            lastImageCount = imageCount;
             var sectionHelper = GetSectionHelper(methodCount, typeDefinitionsCount, imageCount);
             var codeRegistration = sectionHelper.FindCodeRegistration();
             var metadataRegistration = sectionHelper.FindMetadataRegistration();
-            return AutoPlusInit(codeRegistration, metadataRegistration);
+            if (TryAutoPlusInit(codeRegistration, metadataRegistration))
+            {
+                return true;
+            }
+            if (metadataRegistration != 0 && TryAutoPlusInit(0, metadataRegistration))
+            {
+                return true;
+            }
+            return false;
         }
 
         public override bool SymbolSearch()
@@ -268,14 +283,30 @@ namespace Il2CppDumper
 
         public override bool CheckDump() => false;
 
+        protected override bool TryCreateFallbackCodeRegistration(out Il2CppCodeRegistration codeRegistration)
+        {
+            codeRegistration = null;
+            if (!TryFindCodeGenModulesList(out var start, out var moduleCount))
+            {
+                return false;
+            }
+            Console.WriteLine($"Recovered CodeGenModules list : {start:x} (count={moduleCount})");
+            codeRegistration = new Il2CppCodeRegistration
+            {
+                codeGenModulesCount = moduleCount,
+                codeGenModules = start
+            };
+            return true;
+        }
+
         public override ulong ReadUIntPtr()
         {
             var pointer = ReadUInt64();
             if (pointer > vmaddr + 0xFFFFFFFF)
             {
                 var addr = Position;
-                var section = sections.First(x => addr >= x.offset && addr <= x.offset + x.size);
-                if (section.sectname == "__const" || section.sectname == "__data")
+                var section = sections.FirstOrDefault(x => addr >= x.offset && addr <= x.offset + x.size);
+                if (section != null && (section.sectname == "__const" || section.sectname == "__data"))
                 {
                     var rva = pointer - vmaddr;
                     rva &= 0xFFFFFFFF;
@@ -283,6 +314,198 @@ namespace Il2CppDumper
                 }
             }
             return pointer;
+        }
+
+        private bool TryAutoPlusInit(ulong codeRegistration, ulong metadataRegistration)
+        {
+            var originalVersion = Version;
+            try
+            {
+                return AutoPlusInit(codeRegistration, metadataRegistration);
+            }
+            catch
+            {
+                Version = originalVersion;
+                return false;
+            }
+            finally
+            {
+                if (codeRegistration == 0 || metadataRegistration == 0)
+                {
+                    Version = originalVersion;
+                }
+            }
+        }
+
+        private bool TryFindCodeGenModulesList(out ulong start, out ulong moduleCount)
+        {
+            start = 0;
+            moduleCount = 0;
+            long bestScore = long.MinValue;
+            foreach (var moduleName in new[] { "mscorlib.dll", "Assembly-CSharp.dll", "Assembly-CSharp-firstpass.dll" })
+            {
+                var stringVas = FindAllStringVirtualAddresses(moduleName);
+                if (stringVas.Count == 0)
+                {
+                    continue;
+                }
+                var moduleCandidates = FindAllMappedWords(stringVas).Where(IsValidCodeGenModuleCandidate).Distinct().ToList();
+                var entryCandidates = FindAllMappedWords(moduleCandidates).Distinct().ToList();
+                foreach (var entry in entryCandidates)
+                {
+                    if (!TryExpandCodeGenModuleRun(entry, out var runStart, out var runCount))
+                    {
+                        continue;
+                    }
+                    EvaluateCodeGenModuleRun(runStart, runCount, ref start, ref moduleCount, ref bestScore);
+                }
+            }
+            return start != 0 && moduleCount != 0;
+        }
+
+        private void EvaluateCodeGenModuleRun(ulong runStart, ulong runCount, ref ulong bestStart, ref ulong bestCount, ref long bestScore)
+        {
+            if (runStart == 0 || runCount < 8)
+            {
+                return;
+            }
+            long score = (long)runCount;
+            if (lastImageCount > 0)
+            {
+                score -= Math.Abs((long)runCount - lastImageCount) * 1024L;
+            }
+            if (score > bestScore)
+            {
+                bestScore = score;
+                bestStart = runStart;
+                bestCount = runCount;
+            }
+        }
+
+        private bool TryExpandCodeGenModuleRun(ulong entry, out ulong runStart, out ulong runCount)
+        {
+            runStart = 0;
+            runCount = 0;
+            if (!TryReadCodeGenModuleEntry(entry))
+            {
+                return false;
+            }
+            var start = entry;
+            while (start >= PointerSize && TryReadCodeGenModuleEntry(start - PointerSize))
+            {
+                start -= PointerSize;
+            }
+            var end = entry;
+            while (TryReadCodeGenModuleEntry(end + PointerSize))
+            {
+                end += PointerSize;
+            }
+            runStart = start;
+            runCount = ((end - start) / PointerSize) + 1;
+            return true;
+        }
+
+        private bool TryReadCodeGenModuleEntry(ulong entryPointer)
+        {
+            try
+            {
+                Position = MapVATR(entryPointer);
+                var modulePointer = ReadUIntPtr();
+                return IsValidCodeGenModuleCandidate(modulePointer);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private bool IsValidCodeGenModuleCandidate(ulong candidate)
+        {
+            if (candidate == 0)
+            {
+                return false;
+            }
+            try
+            {
+                var module = MapVATR<Il2CppCodeGenModule>(candidate);
+                if (module.methodPointerCount > MaxReasonableModuleMethodCount)
+                {
+                    return false;
+                }
+                var moduleName = ReadStringToNull(MapVATR(module.moduleName));
+                return moduleName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+                    || moduleName.Equals("__Generated", StringComparison.Ordinal);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private List<ulong> FindAllStringVirtualAddresses(string value)
+        {
+            var result = new List<ulong>();
+            var bytes = Encoding.ASCII.GetBytes(value + '\0');
+            Position = 0;
+            var data = ReadBytes((int)Length);
+            for (var i = 0; i <= data.Length - bytes.Length; i++)
+            {
+                var matched = true;
+                for (var j = 0; j < bytes.Length; j++)
+                {
+                    if (data[i + j] != bytes[j])
+                    {
+                        matched = false;
+                        break;
+                    }
+                }
+                if (matched)
+                {
+                    var va = MapRTVA((ulong)i);
+                    if (va != 0)
+                    {
+                        result.Add(va);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private List<ulong> FindAllMappedWords(IEnumerable<ulong> targets)
+        {
+            var result = new List<ulong>();
+            var targetSet = new HashSet<ulong>(targets.Where(x => x != 0));
+            if (targetSet.Count == 0)
+            {
+                return result;
+            }
+            foreach (var section in GetReadableDataSections())
+            {
+                if (section.size < PointerSize)
+                {
+                    continue;
+                }
+                Position = section.offset;
+                var words = ReadClassArray<ulong>((long)(section.size / PointerSize));
+                for (var i = 0; i < words.Length; i++)
+                {
+                    if (targetSet.Contains(words[i]))
+                    {
+                        result.Add(section.addr + (ulong)i * PointerSize);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private IEnumerable<MachoSection64Bit> GetReadableDataSections()
+        {
+            return sections.Where(x =>
+                x.sectname == "__const" ||
+                x.sectname == "__cstring" ||
+                x.sectname == "__data" ||
+                x.sectname == "__data_const" ||
+                x.sectname == "__auth_ptr");
         }
     }
 }
